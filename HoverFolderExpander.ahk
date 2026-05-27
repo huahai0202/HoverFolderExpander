@@ -7,7 +7,7 @@ CoordMode "Menu", "Screen"
 SetWorkingDir A_ScriptDir
 
 global POLL_MS := 100 ; 鼠标位置轮询间隔，单位毫秒
-global HOVER_MS := 220 ; 鼠标停在同一个桌面文件夹上多久后展开菜单，单位毫秒
+global HOVER_MS := 220 ; 鼠标停在同一个桌面文件夹上多久后展开菜单，单位毫秒（已修复回收站触发问题）
 global POINTER_BLOCK_MS := 900 ; 左键点击桌面文件夹后暂停触发多久，避免双击打开时误弹菜单
 global CONTEXT_BLOCK_MS := 900 ; 右键菜单/原生菜单出现后暂停触发多久，避免覆盖系统菜单
 global MAX_ITEMS_PER_MENU := 45 ; 每一页菜单最多显示多少个条目，超出后分页
