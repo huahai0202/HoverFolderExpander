@@ -76,7 +76,6 @@ StartWatcherMode() {
     A_IconHidden := true
     WatcherMainPid := A_Args.Length >= 2 ? Integer(A_Args[2]) : 0
     WatcherStateFile := A_Args.Length >= 3 ? A_Args[3] : STATE_FILE
-    SetupWatcherPointerActionHooks()
     SetTimer WatchNativeMenuTarget, POLL_MS
 }
 
@@ -226,23 +225,6 @@ MakeFallbackIconRect(mouseX, mouseY) {
     }
 }
 
-MakeRootMenuPointAwayFromIcon(iconRect, fallbackX, fallbackY) {
-    gap := 10
-    menuX := iconRect.Right + gap
-    menuY := iconRect.Top
-
-    if (menuX >= A_ScreenWidth - 40)
-        menuX := iconRect.Left - 360 - gap
-    if (menuX < 0)
-        menuX := fallbackX
-    if (menuY < 0)
-        menuY := fallbackY
-    else if (menuY > A_ScreenHeight - 80)
-        menuY := A_ScreenHeight - 80
-
-    return { X: menuX, Y: menuY }
-}
-
 WriteWatcherState(folderPath, rect := false) {
     global STATE_FILE
 
@@ -336,13 +318,7 @@ WatchMouse() {
     if (!Enabled)
         return
 
-    if (ShouldBlockHoverForPointerAction()) {
-        LastCandidateKey := ""
-        HoverStartedAt := 0
-        return
-    }
-
-    if (ShouldBlockHoverForContextMenu()) {
+    if (ShouldBlockHoverForPointerAction() || ShouldBlockHoverForContextMenu()) {
         ResetHoverState()
         return
     }
@@ -371,19 +347,6 @@ WatchMouse() {
 
 SetupPointerActionHooks() {
     try Hotkey "~LButton", RecordPointerAction, "On"
-}
-
-SetupWatcherPointerActionHooks() {
-    try Hotkey "~LButton", WatcherRecordPointerAction, "On"
-}
-
-WatcherRecordPointerAction(*) {
-    state := ReadWatcherState()
-    if (state && state.Rect && MouseInsideRect(state.Rect, 8)) {
-        ; The hook is pass-through (~LButton), so let Explorer handle the real double-click.
-        ; We only dismiss our menu; opening here would duplicate Explorer's native open.
-        Send "{Esc}"
-    }
 }
 
 PreviewCurrentMenuItemWithQuickLook(*) {
@@ -858,11 +821,6 @@ ShowFolderMenu(folderPath, iconRect := false, page := 1, showX := "", showY := "
     try {
         if (showX = "" || showY = "") {
             MouseGetPos &mouseX, &mouseY
-            if (iconRect) {
-                menuPoint := MakeRootMenuPointAwayFromIcon(iconRect, mouseX, mouseY)
-                mouseX := menuPoint.X
-                mouseY := menuPoint.Y
-            }
         } else {
             mouseX := showX
             mouseY := showY
@@ -1313,26 +1271,7 @@ OpenPathCallback(path) {
 }
 
 OpenPath(path) {
-    try {
-        Run path
-        SetTimer(() => ActivateWindowByPath(path), -300)
-    }
-}
-
-ActivateWindowByPath(path) {
-    try {
-        if (DirExist(path)) {
-            WinActivate "ahk_class CabinetWClass"
-            WinMoveTop "ahk_class CabinetWClass"
-        } else {
-            fileName := ""
-            SplitPath path, &fileName
-            if (fileName) {
-                WinActivate fileName
-                WinMoveTop fileName
-            }
-        }
-    }
+    try Run path
 }
 
 IsHiddenOrSystem(path) {
