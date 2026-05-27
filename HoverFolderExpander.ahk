@@ -63,7 +63,6 @@ StartMain() {
     OnMessage(0x0117, HandleInitMenuPopup)
     OnMessage(0x011F, HandleMenuSelect)
     OnMessage(0x0120, HandleMenuChar)
-    OnMessage(0x0122, HandleMenuRightButtonUp)
     OnExit CleanupMain
     SetupTray()
     SetupPointerActionHooks()
@@ -515,12 +514,15 @@ GetDesktopFolderUnderMouse(useCache := true) {
     }
 
     itemName := GetDesktopItemName(listHwnd, itemIndex)
-    if (!itemName) {
+    
+    ; 去除首尾空格后检查
+    trimmedName := Trim(itemName)
+    if (!trimmedName) {
         lastResult := false
         return false
     }
 
-    resolved := ResolveDesktopFolder(itemName)
+    resolved := ResolveDesktopFolder(trimmedName)
     if (!resolved) {
         lastResult := false
         return false
@@ -750,6 +752,9 @@ GetDesktopItemName(listHwnd, itemIndex) {
 }
 
 ResolveDesktopFolder(itemName) {
+    if (!itemName)
+        return false
+
     for desktopDir in GetDesktopDirs() {
         folderPath := desktopDir "\" itemName
         if (DirExist(folderPath) && !IsHiddenOrSystem(folderPath))
@@ -1021,27 +1026,6 @@ HandleMenuChar(wParam, lParam, msg, hwnd) {
         position := 0
 
     return (MNC_SELECT << 16) | (position & 0xFFFF)
-}
-
-HandleMenuRightButtonUp(wParam, lParam, msg, hwnd) {
-    global MenuShowing, CurrentPreviewPath, CurrentMenuHandle, CurrentMenuPosition, MenuPreviewByKey
-
-    if (!MenuShowing || !lParam)
-        return
-
-    position := Integer(wParam)
-    CurrentMenuHandle := lParam
-    CurrentMenuPosition := position
-    key := MenuPreviewKey("pos", lParam, position)
-    if (MenuPreviewByKey.Has(key))
-        CurrentPreviewPath := MenuPreviewByKey[key]
-    else {
-        CurrentPreviewPath := ""
-        TryUpdatePreviewPathFromMenuPoint(lParam, hwnd)
-    }
-
-    PreviewCurrentMenuItemWithQuickLook()
-    return 0
 }
 
 TryUpdatePreviewPathFromMenuPoint(hMenu, hwnd) {
