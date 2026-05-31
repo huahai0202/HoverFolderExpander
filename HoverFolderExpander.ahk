@@ -38,6 +38,12 @@ global IconHandleCache := Map()
 global IconPathCacheKeys := []
 global LazyMenuByHandle := Map()
 global MenuPreviewByKey := Map()
+global MenuOpenOnClickByKey := Map()
+global MenuMouseHookHandle := 0
+global MenuMouseHookCallback := 0
+global MenuMouseSuppressClickUntil := 0
+global PendingMenuOpenClickPath := ""
+global PendingMenuOpenClickTick := 0
 global QuickLookExePath := ""
 global EXPLORER_ADVANCED_REG := "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
 global EXPLORER_INFOTIPS_TRAY_LABEL := "Explorer InfoTips"
@@ -131,6 +137,7 @@ CleanupMain(*) {
     global PID_FILE
 
     ClearWatcherState()
+    CleanupMenuMouseHook()
     DestroyIconHandleCache()
     try FileDelete PID_FILE
 }
@@ -453,10 +460,180 @@ QuoteCommandArg(text) {
 }
 
 RecordPointerAction(*) {
-    global LastPointerActionTick
+    global LastPointerActionTick, MenuShowing
+
+    if (MenuShowing && QueueOpenFolderFromCurrentMenuClick())
+        return
 
     if (GetDesktopFolderUnderMouse())
         LastPointerActionTick := A_TickCount
+}
+
+SetupMenuMouseHook() {
+    global MenuMouseHookHandle, MenuMouseHookCallback
+    static WH_MOUSE_LL := 14
+
+    if (MenuMouseHookHandle)
+        return true
+
+    MenuMouseHookCallback := CallbackCreate(MenuMouseHookProc, "Fast", 3)
+    moduleHandle := DllCall("GetModuleHandleW", "Ptr", 0, "Ptr")
+    MenuMouseHookHandle := DllCall("SetWindowsHookExW",
+        "Int", WH_MOUSE_LL,
+        "Ptr", MenuMouseHookCallback,
+        "Ptr", moduleHandle,
+        "UInt", 0,
+        "Ptr")
+
+    if (!MenuMouseHookHandle) {
+        CallbackFree(MenuMouseHookCallback)
+        MenuMouseHookCallback := 0
+        return false
+    }
+
+    return true
+}
+
+CleanupMenuMouseHook() {
+    global MenuMouseHookHandle, MenuMouseHookCallback, MenuMouseSuppressClickUntil
+
+    if (MenuMouseHookHandle) {
+        try DllCall("UnhookWindowsHookEx", "Ptr", MenuMouseHookHandle, "Int")
+        MenuMouseHookHandle := 0
+    }
+
+    if (MenuMouseHookCallback) {
+        try CallbackFree(MenuMouseHookCallback)
+        MenuMouseHookCallback := 0
+    }
+
+    MenuMouseSuppressClickUntil := 0
+}
+
+MenuMouseHookProc(nCode, wParam, lParam) {
+    global MenuMouseHookHandle, MenuMouseSuppressClickUntil, MenuShowing
+    static WM_LBUTTONDOWN := 0x0201
+    static WM_LBUTTONUP := 0x0202
+
+    if (nCode >= 0) {
+        if (wParam = WM_LBUTTONUP && A_TickCount <= MenuMouseSuppressClickUntil) {
+            MenuMouseSuppressClickUntil := 0
+            return 1
+        }
+
+        if (MenuShowing && wParam = WM_LBUTTONDOWN && QueueOpenFolderFromCurrentMenuClick()) {
+            MenuMouseSuppressClickUntil := A_TickCount + 500
+            return 1
+        }
+    }
+
+    return DllCall("CallNextHookEx",
+        "Ptr", MenuMouseHookHandle,
+        "Int", nCode,
+        "UPtr", wParam,
+        "Ptr", lParam,
+        "Ptr")
+}
+
+QueueOpenFolderFromCurrentMenuClick() {
+    path := GetFolderPathFromCurrentMenuClick()
+    if (!path)
+        return false
+
+    QueueMenuFolderOpen(path)
+    return true
+}
+
+GetFolderPathFromCurrentMenuClick() {
+    global MenuShowing
+
+    if (!MenuShowing)
+        return ""
+
+    return GetFolderPathFromMenuPoint()
+}
+
+QueueMenuFolderOpen(path) {
+    global PendingMenuOpenClickPath, PendingMenuOpenClickTick
+
+    if (!path)
+        return false
+
+    if (path = PendingMenuOpenClickPath && A_TickCount - PendingMenuOpenClickTick < 300) {
+        DismissActiveMenu()
+        return true
+    }
+
+    PendingMenuOpenClickPath := path
+    PendingMenuOpenClickTick := A_TickCount
+    DismissActiveMenu()
+    SetTimer HandleMenuFolderOpenMessage, -10
+
+    return true
+}
+
+HandleMenuFolderOpenMessage(wParam := 0, lParam := 0, msg := 0, hwnd := 0) {
+    global PendingMenuOpenClickPath
+
+    path := PendingMenuOpenClickPath
+    PendingMenuOpenClickPath := ""
+    if (!path || !DirExist(path))
+        return
+
+    DismissActiveMenu()
+    OpenPath(path)
+}
+
+DismissActiveMenu() {
+    ended := false
+    try ended := DllCall("User32\EndMenu", "Int")
+    if (!ended) {
+        try Send "{Esc}"
+    }
+}
+
+GetFolderPathFromMenuPoint() {
+    global ActiveMenus, CurrentMenuHandle, CurrentMenuPosition, CurrentPreviewPath, MenuPreviewByKey
+
+    pt := Buffer(8, 0)
+    if (!DllCall("User32\GetCursorPos", "Ptr", pt.Ptr, "Int"))
+        return ""
+
+    point := NumGet(pt, 0, "Int64")
+    for menuObj in ActiveMenus {
+        hMenu := menuObj.Handle
+        if (!hMenu)
+            continue
+
+        position := DllCall("User32\MenuItemFromPoint", "Ptr", 0, "Ptr", hMenu, "Int64", point, "Int")
+        if (position < 0 || !MenuItemCanOpenFolderOnClick(hMenu, position))
+            continue
+
+        key := MenuPreviewKey("pos", hMenu, position)
+        if (!MenuPreviewByKey.Has(key))
+            continue
+
+        path := MenuPreviewByKey[key]
+        if (!path || !DirExist(path))
+            continue
+
+        CurrentMenuHandle := hMenu
+        CurrentMenuPosition := position
+        CurrentPreviewPath := path
+        return path
+    }
+
+    return ""
+}
+
+MenuItemCanOpenFolderOnClick(hMenu, position) {
+    global MenuOpenOnClickByKey
+
+    if (!hMenu || position < 0)
+        return false
+
+    key := MenuPreviewKey("pos", hMenu, position)
+    return MenuOpenOnClickByKey.Has(key) ? MenuOpenOnClickByKey[key] : false
 }
 
 ShouldBlockHoverForPointerAction() {
@@ -844,7 +1021,7 @@ GetShortcutTarget(linkPath) {
 }
 
 ShowFolderMenu(folderPath, iconRect := false, page := 1, showX := "", showY := "") {
-    global MenuShowing, ActiveMenus, CurrentPreviewPath, CurrentMenuHandle, CurrentMenuPosition, LazyMenuByHandle, MenuPreviewByKey
+    global MenuShowing, ActiveMenus, CurrentPreviewPath, CurrentMenuHandle, CurrentMenuPosition, LazyMenuByHandle, MenuPreviewByKey, MenuOpenOnClickByKey
 
     MenuShowing := true
     CurrentPreviewPath := ""
@@ -853,6 +1030,7 @@ ShowFolderMenu(folderPath, iconRect := false, page := 1, showX := "", showY := "
     ActiveMenus := []
     LazyMenuByHandle := Map()
     MenuPreviewByKey := Map()
+    MenuOpenOnClickByKey := Map()
     rootMenu := CreateFolderMenu(folderPath, 1, true, page)
 
     try {
@@ -869,12 +1047,15 @@ ShowFolderMenu(folderPath, iconRect := false, page := 1, showX := "", showY := "
         }
 
         WriteWatcherState(folderPath, iconRect)
+        SetupMenuMouseHook()
         rootMenu.Show(mouseX, mouseY)
     } catch {
     } finally {
+        CleanupMenuMouseHook()
         ActiveMenus := []
         LazyMenuByHandle := Map()
         MenuPreviewByKey := Map()
+        MenuOpenOnClickByKey := Map()
         CurrentPreviewPath := ""
         CurrentMenuHandle := 0
         CurrentMenuPosition := -1
@@ -961,7 +1142,7 @@ PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
         if (isFolder) {
             if (depth < MAX_DEPTH) {
                 submenu := CreateFolderMenu(entry.Path, depth + 1)
-                AddPathMenuItem(folderMenu, label, submenu, entry.Path, true)
+                AddPathMenuItem(folderMenu, label, submenu, entry.Path, true, true)
             } else {
                 AddPathMenuItem(folderMenu, label, OpenPathCallback(entry.Path), entry.Path, true)
             }
@@ -983,26 +1164,32 @@ AddPageNavigationItem(folderMenu, label, folderPath, depth, page) {
     folderMenu.Add(label, submenu)
 }
 
-AddPathMenuItem(folderMenu, label, action, itemPath, isFolder) {
+AddPathMenuItem(folderMenu, label, action, itemPath, isFolder, openOnClick := false) {
     position := DllCall("GetMenuItemCount", "Ptr", folderMenu.Handle, "Int")
     folderMenu.Add(label, action)
-    RegisterMenuPreviewPath(folderMenu, position, itemPath)
+    RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick)
     SetMenuItemShellIcon(folderMenu, label, itemPath, isFolder)
 }
 
-RegisterMenuPreviewPath(folderMenu, position, itemPath) {
-    global MenuPreviewByKey
+RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick := false) {
+    global MenuPreviewByKey, MenuOpenOnClickByKey
 
     hMenu := folderMenu.Handle
     if (!hMenu || position < 0)
         return
 
-    MenuPreviewByKey[MenuPreviewKey("pos", hMenu, position)] := itemPath
+    posKey := MenuPreviewKey("pos", hMenu, position)
+    MenuPreviewByKey[posKey] := itemPath
+    MenuOpenOnClickByKey[posKey] := openOnClick
 
     itemId := DllCall("GetMenuItemID", "Ptr", hMenu, "Int", position, "UInt")
     if (itemId != 0xFFFFFFFF) {
-        MenuPreviewByKey[MenuPreviewKey("id", hMenu, itemId)] := itemPath
-        MenuPreviewByKey[MenuPreviewKey("id", hMenu, itemId & 0xFFFF)] := itemPath
+        idKey := MenuPreviewKey("id", hMenu, itemId)
+        shortIdKey := MenuPreviewKey("id", hMenu, itemId & 0xFFFF)
+        MenuPreviewByKey[idKey] := itemPath
+        MenuPreviewByKey[shortIdKey] := itemPath
+        MenuOpenOnClickByKey[idKey] := openOnClick
+        MenuOpenOnClickByKey[shortIdKey] := openOnClick
     }
 }
 
@@ -1080,7 +1267,7 @@ TryUpdatePreviewPathFromMenuPoint(hMenu, hwnd) {
     if (!DllCall("User32\GetCursorPos", "Ptr", pt.Ptr, "Int"))
         return -1
 
-    position := DllCall("User32\MenuItemFromPoint", "Ptr", hwnd, "Ptr", hMenu, "Int64", NumGet(pt, 0, "Int64"), "Int")
+    position := DllCall("User32\MenuItemFromPoint", "Ptr", 0, "Ptr", hMenu, "Int64", NumGet(pt, 0, "Int64"), "Int")
     if (position < 0)
         return -1
 
