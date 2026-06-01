@@ -1504,25 +1504,142 @@ OpenPathCallback(path) {
 
 OpenPath(path) {
     try {
-        Run path
-        SetTimer(() => ActivateWindowByPath(path), -300)
+        openStartedAt := A_TickCount
+        if (DirExist(path)) {
+            DllCall("User32\AllowSetForegroundWindow", "Int", -1, "Int")
+            Run "explorer.exe " QuoteCommandArg(path)
+            SetTimer(() => ActivateWindowByPath(path, openStartedAt), -120)
+        } else {
+            Run path
+            SetTimer(() => ActivateWindowByPath(path, openStartedAt), -300)
+        }
     }
 }
 
-ActivateWindowByPath(path) {
+ActivateWindowByPath(path, startedAt := 0) {
+    if (!startedAt)
+        startedAt := A_TickCount
+
     try {
         if (DirExist(path)) {
-            WinActivate "ahk_class CabinetWClass"
-            WinMoveTop "ahk_class CabinetWClass"
+            if (ActivateFolderWindow(path))
+                return true
+
+            if (A_TickCount - startedAt < 2500) {
+                SetTimer(() => ActivateWindowByPath(path, startedAt), -120)
+                return false
+            }
+
+            return ActivateAnyExplorerWindow()
         } else {
             fileName := ""
             SplitPath path, &fileName
             if (fileName) {
-                WinActivate fileName
-                WinMoveTop fileName
+                if (hwnd := WinExist(fileName))
+                    return ActivateWindowHwnd(hwnd)
             }
         }
     }
+
+    return false
+}
+
+ActivateFolderWindow(path) {
+    hwnd := GetExplorerWindowByPath(path)
+    return hwnd ? ActivateWindowHwnd(hwnd) : false
+}
+
+GetExplorerWindowByPath(path) {
+    targetPath := NormalizePathForCompare(path)
+    if (!targetPath)
+        return 0
+
+    try {
+        windows := ComObject("Shell.Application").Windows
+        for window in windows {
+            hwnd := 0
+            try hwnd := Integer(window.HWND)
+            if (!hwnd || !IsExplorerFolderWindow(hwnd))
+                continue
+
+            windowPath := ""
+            try windowPath := window.Document.Folder.Self.Path
+            if (NormalizePathForCompare(windowPath) = targetPath)
+                return hwnd
+        }
+    }
+
+    return 0
+}
+
+NormalizePathForCompare(path) {
+    if (!path)
+        return ""
+
+    normalized := StrReplace(path, "/", "\")
+    while (StrLen(normalized) > 3 && SubStr(normalized, StrLen(normalized), 1) = "\")
+        normalized := SubStr(normalized, 1, StrLen(normalized) - 1)
+
+    return StrLower(normalized)
+}
+
+IsExplorerFolderWindow(hwnd) {
+    try {
+        className := WinGetClass("ahk_id " hwnd)
+        return className = "CabinetWClass" || className = "ExploreWClass"
+    }
+
+    return false
+}
+
+ActivateAnyExplorerWindow() {
+    for className in ["CabinetWClass", "ExploreWClass"] {
+        try {
+            for hwnd in WinGetList("ahk_class " className) {
+                if (ActivateWindowHwnd(hwnd))
+                    return true
+            }
+        }
+    }
+
+    return false
+}
+
+ActivateWindowHwnd(hwnd) {
+    if (!hwnd || !WinExist("ahk_id " hwnd))
+        return false
+
+    static SW_RESTORE := 9
+    currentThread := DllCall("Kernel32\GetCurrentThreadId", "UInt")
+    foregroundHwnd := DllCall("User32\GetForegroundWindow", "Ptr")
+    foregroundThread := foregroundHwnd ? DllCall("User32\GetWindowThreadProcessId", "Ptr", foregroundHwnd, "Ptr", 0, "UInt") : 0
+    targetThread := DllCall("User32\GetWindowThreadProcessId", "Ptr", hwnd, "Ptr", 0, "UInt")
+    attachedForeground := false
+    attachedTarget := false
+
+    if (foregroundThread && foregroundThread != currentThread)
+        attachedForeground := DllCall("User32\AttachThreadInput", "UInt", currentThread, "UInt", foregroundThread, "Int", true, "Int")
+    if (targetThread && targetThread != currentThread)
+        attachedTarget := DllCall("User32\AttachThreadInput", "UInt", currentThread, "UInt", targetThread, "Int", true, "Int")
+
+    try {
+        try WinShow "ahk_id " hwnd
+        try WinRestore "ahk_id " hwnd
+        DllCall("User32\ShowWindow", "Ptr", hwnd, "Int", SW_RESTORE, "Int")
+        DllCall("User32\BringWindowToTop", "Ptr", hwnd, "Int")
+        DllCall("User32\SetForegroundWindow", "Ptr", hwnd, "Int")
+        DllCall("User32\SetActiveWindow", "Ptr", hwnd, "Ptr")
+        DllCall("User32\SwitchToThisWindow", "Ptr", hwnd, "Int", true)
+        try WinMoveTop "ahk_id " hwnd
+        try WinActivate "ahk_id " hwnd
+    } finally {
+        if (attachedTarget)
+            DllCall("User32\AttachThreadInput", "UInt", currentThread, "UInt", targetThread, "Int", false, "Int")
+        if (attachedForeground)
+            DllCall("User32\AttachThreadInput", "UInt", currentThread, "UInt", foregroundThread, "Int", false, "Int")
+    }
+
+    return WinWaitActive("ahk_id " hwnd, , 0.2) ? true : WinActive("ahk_id " hwnd)
 }
 
 IsHiddenOrSystem(path) {
