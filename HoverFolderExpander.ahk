@@ -471,18 +471,18 @@ RecordPointerAction(*) {
 
 SetupMenuMouseHook() {
     global MenuMouseHookHandle, MenuMouseHookCallback
-    static WH_MOUSE_LL := 14
+    static WH_MSGFILTER := -1
 
     if (MenuMouseHookHandle)
         return true
 
     MenuMouseHookCallback := CallbackCreate(MenuMouseHookProc, "Fast", 3)
-    moduleHandle := DllCall("GetModuleHandleW", "Ptr", 0, "Ptr")
+    threadId := DllCall("GetCurrentThreadId", "UInt")
     MenuMouseHookHandle := DllCall("SetWindowsHookExW",
-        "Int", WH_MOUSE_LL,
+        "Int", WH_MSGFILTER,
         "Ptr", MenuMouseHookCallback,
-        "Ptr", moduleHandle,
-        "UInt", 0,
+        "Ptr", 0,
+        "UInt", threadId,
         "Ptr")
 
     if (!MenuMouseHookHandle) {
@@ -512,16 +512,19 @@ CleanupMenuMouseHook() {
 
 MenuMouseHookProc(nCode, wParam, lParam) {
     global MenuMouseHookHandle, MenuMouseSuppressClickUntil, MenuShowing
+    static MSGF_MENU := 2
     static WM_LBUTTONDOWN := 0x0201
     static WM_LBUTTONUP := 0x0202
 
-    if (nCode >= 0) {
-        if (wParam = WM_LBUTTONUP && A_TickCount <= MenuMouseSuppressClickUntil) {
+    if (nCode = MSGF_MENU && lParam) {
+        message := NumGet(lParam, A_PtrSize, "UInt")
+
+        if (message = WM_LBUTTONUP && A_TickCount <= MenuMouseSuppressClickUntil) {
             MenuMouseSuppressClickUntil := 0
             return 1
         }
 
-        if (MenuShowing && wParam = WM_LBUTTONDOWN && QueueOpenFolderFromCurrentMenuClick()) {
+        if (MenuShowing && message = WM_LBUTTONDOWN && QueueOpenFolderFromCurrentMenuClick()) {
             MenuMouseSuppressClickUntil := A_TickCount + 500
             return 1
         }
