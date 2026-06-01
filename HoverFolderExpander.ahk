@@ -13,8 +13,33 @@ global CONTEXT_BLOCK_MS := 900 ; 右键菜单/原生菜单出现后暂停触发�
 global MAX_ITEMS_PER_MENU := 45 ; 每一页菜单最多显示多少个条目，超出后分页
 global MAX_DEPTH := 5 ; 子文件夹级联菜单的最大递归层数
 global MENU_ICON_SIZE := 16 ; 菜单项图标大小，单位像素
+global MENU_GUARD_MARGIN := 16 ; watcher 判断菜单附近安全区时使用的边距
+global MENU_GUARD_WIDTH := 640 ; watcher 菜单安全区的兜底宽度
+global MENU_GUARD_HEIGHT := 1200 ; watcher 菜单安全区的兜底高度
+global MENU_MOUSE_SUPPRESS_MS := 500 ; 菜单文件夹点击被处理后吞掉鼠标抬起的时间
+global MENU_OPEN_CLICK_DEBOUNCE_MS := 300 ; 防止一次点击重复触发打开文件夹
 global DESKTOP_HIT_CACHE_MS := 180 ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
+global WATCHER_CLOSE_REPEAT_MS := 300 ; watcher 重复发送 Esc 的最短间隔
+global WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS := 650 ; watcher 已关闭菜单后延后重做桌面命中检测
+global DESKTOP_REMOTE_BUFFER_BYTES := 4096 ; 桌面 ListView 跨进程消息复用的远程缓冲区大小
+global DESKTOP_LVITEM_TEXT_CHARS := 520 ; 单个桌面图标文本读取的最大字符数
+global PROCESS_VM_OPERATION := 0x0008
+global PROCESS_VM_READ := 0x0010
+global PROCESS_VM_WRITE := 0x0020
+global PROCESS_QUERY_LIMITED_INFORMATION := 0x1000
+global MEM_COMMIT_RESERVE := 0x3000
+global MEM_RELEASE := 0x8000
+global PAGE_READWRITE := 0x04
 global ICON_PATH_CACHE_LIMIT := 128 ; exe/lnk/ico/url 这类按路径取图标的缓存上限
+global SHFILEINFO_EXTRA_BYTES := 688 ; SHFILEINFOW 里固定字符数组部分的字节数
+global FOLDER_ACTIVATE_RETRY_MS := 120 ; 打开文件夹后重试激活资源管理器窗口的间隔
+global FOLDER_ACTIVATE_TIMEOUT_MS := 2500 ; 打开文件夹后查找目标窗口的最长时间
+global FILE_ACTIVATE_DELAY_MS := 300 ; 打开普通文件后延迟激活窗口的时间
+global EXPLORER_RESTART_DELAY_MS := 1200 ; 切换 Explorer 设置后等待重启的时间
+global SINGLE_INSTANCE_CLOSE_WAIT_MS := 250 ; 启动时等待旧主进程退出的时间
+global SINGLE_INSTANCE_RETRY_MS := 100 ; 旧主进程释放互斥量后的重试间隔
+global SINGLE_INSTANCE_RETRY_COUNT := 10 ; 等待旧主进程释放互斥量的重试次数
+global MAIN_MUTEX_NAME := "Local\HoverFolderExpander.Main" ; 主进程命名互斥量，替代 WMI 扫描
 global WATCHER_ARG := "--watcher" ; 启动守护进程时使用的命令行标记
 global PID_FILE := A_Temp "\HoverFolderExpander.main.pid" ; 主进程 PID 临时文件，用于避免重复运行
 global STATE_FILE := A_Temp "\HoverFolderExpander.menu.txt" ; 主进程和守护进程共享的当前菜单状态文件
@@ -34,8 +59,14 @@ global WatcherMainPid := 0
 global WatcherStateFile := ""
 global WatcherLastClosePath := ""
 global WatcherLastCloseTick := 0
+global WatcherNextHitTestTick := 0
 global IconHandleCache := Map()
 global IconPathCacheKeys := []
+global DesktopRemoteListHwnd := 0
+global DesktopRemotePid := 0
+global DesktopRemoteProcessHandle := 0
+global DesktopRemotePtr := 0
+global DesktopRemoteSize := 0
 global LazyMenuByHandle := Map()
 global MenuPreviewByKey := Map()
 global MenuOpenOnClickByKey := Map()
@@ -44,6 +75,7 @@ global MenuMouseHookCallback := 0
 global MenuMouseSuppressClickUntil := 0
 global PendingMenuOpenClickPath := ""
 global PendingMenuOpenClickTick := 0
+global MainMutexHandle := 0
 global QuickLookExePath := ""
 global EXPLORER_ADVANCED_REG := "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
 global EXPLORER_INFOTIPS_TRAY_LABEL := "Explorer InfoTips"
@@ -82,6 +114,7 @@ StartWatcherMode() {
     A_IconHidden := true
     WatcherMainPid := A_Args.Length >= 2 ? Integer(A_Args[2]) : 0
     WatcherStateFile := A_Args.Length >= 3 ? A_Args[3] : STATE_FILE
+    OnExit CleanupWatcher
     SetupWatcherPointerActionHooks()
     SetTimer WatchNativeMenuTarget, POLL_MS
 }
@@ -90,36 +123,78 @@ EnsureSingleMainInstance() {
     global PID_FILE
 
     currentPid := GetOwnPid()
-    KillPreviousMainInstances()
+    if (AcquireMainMutex()) {
+        ClosePreviousPidFileMainInstance(currentPid)
+        WriteMainPid(currentPid)
+        return
+    }
 
     oldPid := 0
     try oldPid := Integer(Trim(FileRead(PID_FILE)))
     if (oldPid && oldPid != currentPid && ProcessExist(oldPid)) {
         try ProcessClose oldPid
-        Sleep 250
+        Sleep SINGLE_INSTANCE_CLOSE_WAIT_MS
     }
+
+    Loop SINGLE_INSTANCE_RETRY_COUNT {
+        if (AcquireMainMutex()) {
+            WriteMainPid(currentPid)
+            return
+        }
+        Sleep SINGLE_INSTANCE_RETRY_MS
+    }
+
+    ExitApp
+}
+
+ClosePreviousPidFileMainInstance(currentPid) {
+    global PID_FILE
+
+    oldPid := 0
+    try oldPid := Integer(Trim(FileRead(PID_FILE)))
+    if (!oldPid || oldPid = currentPid || !ProcessExist(oldPid))
+        return
+
+    try {
+        procName := ProcessGetName(oldPid)
+        if (!IsAutoHotkeyProcessName(procName))
+            return
+    } catch {
+        return
+    }
+
+    try ProcessClose oldPid
+    Sleep SINGLE_INSTANCE_CLOSE_WAIT_MS
+}
+
+IsAutoHotkeyProcessName(procName) {
+    lowered := StrLower(procName)
+    return lowered = "autohotkey.exe"
+        || lowered = "autohotkey64.exe"
+        || lowered = "autohotkey32.exe"
+}
+
+AcquireMainMutex() {
+    global MainMutexHandle
+
+    mutexHandle := DllCall("CreateMutexW", "Ptr", 0, "Int", true, "Str", MAIN_MUTEX_NAME, "Ptr")
+    if (!mutexHandle)
+        ExitApp
+
+    if (A_LastError = 183) {
+        DllCall("CloseHandle", "Ptr", mutexHandle, "Int")
+        return false
+    }
+
+    MainMutexHandle := mutexHandle
+    return true
+}
+
+WriteMainPid(currentPid) {
+    global PID_FILE
 
     try FileDelete PID_FILE
     FileAppend currentPid, PID_FILE, "UTF-8-RAW"
-}
-
-KillPreviousMainInstances() {
-    global WATCHER_ARG
-
-    currentPid := GetOwnPid()
-    try {
-        query := "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='AutoHotkey64.exe' OR Name='AutoHotkey.exe' OR Name='AutoHotkey32.exe'"
-        for proc in ComObjGet("winmgmts:").ExecQuery(query) {
-            commandLine := proc.CommandLine
-            if (!commandLine)
-                continue
-            if (proc.ProcessId != currentPid
-                && InStr(commandLine, A_ScriptFullPath)
-                && !InStr(commandLine, WATCHER_ARG)) {
-                try ProcessClose proc.ProcessId
-            }
-        }
-    }
 }
 
 LaunchWatcher() {
@@ -134,16 +209,26 @@ GetOwnPid() {
 }
 
 CleanupMain(*) {
-    global PID_FILE
+    global PID_FILE, MainMutexHandle
 
     ClearWatcherState()
     CleanupMenuMouseHook()
+    CleanupDesktopListViewRemoteBuffer()
     DestroyIconHandleCache()
     try FileDelete PID_FILE
+    if (MainMutexHandle) {
+        try DllCall("ReleaseMutex", "Ptr", MainMutexHandle, "Int")
+        try DllCall("CloseHandle", "Ptr", MainMutexHandle, "Int")
+        MainMutexHandle := 0
+    }
+}
+
+CleanupWatcher(*) {
+    CleanupDesktopListViewRemoteBuffer()
 }
 
 WatchNativeMenuTarget() {
-    global WatcherMainPid, WatcherLastClosePath, WatcherLastCloseTick
+    global WatcherMainPid, WatcherLastClosePath, WatcherLastCloseTick, WatcherNextHitTestTick
 
     if (WatcherMainPid && !ProcessExist(WatcherMainPid))
         ExitApp
@@ -152,6 +237,7 @@ WatchNativeMenuTarget() {
     if (!state) {
         WatcherLastClosePath := ""
         WatcherLastCloseTick := 0
+        WatcherNextHitTestTick := 0
         return
     }
     rootPath := state.Path
@@ -159,26 +245,33 @@ WatchNativeMenuTarget() {
     if (MouseOverNativeMenu()) {
         WatcherLastClosePath := ""
         WatcherLastCloseTick := 0
+        WatcherNextHitTestTick := 0
         return
     }
 
     if (state.Rect && MouseInsideRect(state.Rect, 8)) {
         WatcherLastClosePath := ""
         WatcherLastCloseTick := 0
+        WatcherNextHitTestTick := 0
         return
     }
+
+    if (WatcherNextHitTestTick && A_TickCount < WatcherNextHitTestTick)
+        return
 
     candidate := GetDesktopFolderUnderMouse()
     if (candidate && candidate.Path = rootPath) {
         WatcherLastClosePath := ""
         WatcherLastCloseTick := 0
+        WatcherNextHitTestTick := 0
         return
     }
 
     closeKey := candidate ? candidate.Path : "__outside__"
-    if (closeKey != WatcherLastClosePath || A_TickCount - WatcherLastCloseTick > 300) {
+    if (closeKey != WatcherLastClosePath || A_TickCount - WatcherLastCloseTick > WATCHER_CLOSE_REPEAT_MS) {
         WatcherLastClosePath := closeKey
         WatcherLastCloseTick := A_TickCount
+        WatcherNextHitTestTick := A_TickCount + WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS
         Send "{Esc}"
     }
 }
@@ -201,10 +294,10 @@ GetNativeMenuUnderMouse() {
 
 MakeMenuGuardRect(menuX, menuY) {
     return {
-        Left: menuX - 16,
-        Top: menuY - 16,
-        Right: menuX + 640,
-        Bottom: menuY + 1200
+        Left: menuX - MENU_GUARD_MARGIN,
+        Top: menuY - MENU_GUARD_MARGIN,
+        Right: menuX + MENU_GUARD_WIDTH,
+        Bottom: menuY + MENU_GUARD_HEIGHT
     }
 }
 
@@ -525,7 +618,7 @@ MenuMouseHookProc(nCode, wParam, lParam) {
         }
 
         if (MenuShowing && message = WM_LBUTTONDOWN && QueueOpenFolderFromCurrentMenuClick()) {
-            MenuMouseSuppressClickUntil := A_TickCount + 500
+            MenuMouseSuppressClickUntil := A_TickCount + MENU_MOUSE_SUPPRESS_MS
             return 1
         }
     }
@@ -562,7 +655,7 @@ QueueMenuFolderOpen(path) {
     if (!path)
         return false
 
-    if (path = PendingMenuOpenClickPath && A_TickCount - PendingMenuOpenClickTick < 300) {
+    if (path = PendingMenuOpenClickPath && A_TickCount - PendingMenuOpenClickTick < MENU_OPEN_CLICK_DEBOUNCE_MS) {
         DismissActiveMenu()
         return true
     }
@@ -681,6 +774,14 @@ ResetHoverState() {
     LastCandidateKey := ""
     HoverStartedAt := 0
     LastShownKey := ""
+}
+
+ResetMenuSelectionState() {
+    global CurrentPreviewPath, CurrentMenuHandle, CurrentMenuPosition
+
+    CurrentPreviewPath := ""
+    CurrentMenuHandle := 0
+    CurrentMenuPosition := -1
 }
 
 GetDesktopFolderUnderMouse(useCache := true) {
@@ -820,13 +921,6 @@ IsDesktopMouseContext(listHwnd, windowHwnd, controlHwnd) {
 DesktopListViewHitTest(listHwnd, screenX, screenY) {
     static LVM_HITTEST := 0x1012
     static LVHT_ONITEM := 0x000E
-    static PROCESS_VM_OPERATION := 0x0008
-    static PROCESS_VM_READ := 0x0010
-    static PROCESS_VM_WRITE := 0x0020
-    static PROCESS_QUERY_LIMITED_INFORMATION := 0x1000
-    static MEM_COMMIT_RESERVE := 0x3000
-    static MEM_RELEASE := 0x8000
-    static PAGE_READWRITE := 0x04
 
     pt := Buffer(8, 0)
     NumPut("Int", screenX, pt, 0)
@@ -838,134 +932,165 @@ DesktopListViewHitTest(listHwnd, screenX, screenY) {
     NumPut("Int", NumGet(pt, 0, "Int"), hitInfo, 0)
     NumPut("Int", NumGet(pt, 4, "Int"), hitInfo, 4)
 
-    pid := 0
-    DllCall("GetWindowThreadProcessId", "Ptr", listHwnd, "UInt*", &pid)
-    if (!pid)
+    if (!SendListViewStructMessage(listHwnd, LVM_HITTEST, 0, hitInfo, &result))
+        return -1
+    if (result < 0)
         return -1
 
-    desiredAccess := PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_LIMITED_INFORMATION
-    processHandle := DllCall("OpenProcess", "UInt", desiredAccess, "Int", false, "UInt", pid, "Ptr")
-    if (!processHandle)
+    flags := NumGet(hitInfo, 8, "UInt")
+    item := NumGet(hitInfo, 12, "Int")
+    if (item < 0 || !(flags & LVHT_ONITEM))
         return -1
 
-    remotePtr := 0
-    try {
-        remotePtr := DllCall("VirtualAllocEx", "Ptr", processHandle, "Ptr", 0, "UPtr", hitInfo.Size, "UInt", MEM_COMMIT_RESERVE, "UInt", PAGE_READWRITE, "Ptr")
-        if (!remotePtr)
-            return -1
-
-        bytesDone := 0
-        if (!DllCall("WriteProcessMemory", "Ptr", processHandle, "Ptr", remotePtr, "Ptr", hitInfo.Ptr, "UPtr", hitInfo.Size, "UPtr*", &bytesDone))
-            return -1
-
-        result := DllCall("SendMessageW", "Ptr", listHwnd, "UInt", LVM_HITTEST, "Ptr", 0, "Ptr", remotePtr, "Ptr")
-        if (result < 0)
-            return -1
-
-        bytesDone := 0
-        if (!DllCall("ReadProcessMemory", "Ptr", processHandle, "Ptr", remotePtr, "Ptr", hitInfo.Ptr, "UPtr", hitInfo.Size, "UPtr*", &bytesDone))
-            return -1
-
-        flags := NumGet(hitInfo, 8, "UInt")
-        item := NumGet(hitInfo, 12, "Int")
-        if (item < 0 || !(flags & LVHT_ONITEM))
-            return -1
-
-        return item
-    } finally {
-        if (remotePtr)
-            DllCall("VirtualFreeEx", "Ptr", processHandle, "Ptr", remotePtr, "UPtr", 0, "UInt", MEM_RELEASE, "Int")
-        DllCall("CloseHandle", "Ptr", processHandle, "Int")
-    }
+    return item
 }
 
 DesktopListViewGetItemRect(listHwnd, itemIndex) {
     static LVM_GETITEMRECT := 0x100E
     static LVIR_BOUNDS := 0
-    static PROCESS_VM_OPERATION := 0x0008
-    static PROCESS_VM_READ := 0x0010
-    static PROCESS_VM_WRITE := 0x0020
-    static PROCESS_QUERY_LIMITED_INFORMATION := 0x1000
-    static MEM_COMMIT_RESERVE := 0x3000
-    static MEM_RELEASE := 0x8000
-    static PAGE_READWRITE := 0x04
 
     rect := Buffer(16, 0)
     NumPut("Int", LVIR_BOUNDS, rect, 0)
+
+    if (!SendListViewStructMessage(listHwnd, LVM_GETITEMRECT, itemIndex, rect, &result))
+        return false
+    if (!result)
+        return false
+
+    topLeft := Buffer(8, 0)
+    bottomRight := Buffer(8, 0)
+    NumPut("Int", NumGet(rect, 0, "Int"), topLeft, 0)
+    NumPut("Int", NumGet(rect, 4, "Int"), topLeft, 4)
+    NumPut("Int", NumGet(rect, 8, "Int"), bottomRight, 0)
+    NumPut("Int", NumGet(rect, 12, "Int"), bottomRight, 4)
+
+    if (!DllCall("ClientToScreen", "Ptr", listHwnd, "Ptr", topLeft.Ptr, "Int"))
+        return false
+    if (!DllCall("ClientToScreen", "Ptr", listHwnd, "Ptr", bottomRight.Ptr, "Int"))
+        return false
+
+    return {
+        Left: NumGet(topLeft, 0, "Int"),
+        Top: NumGet(topLeft, 4, "Int"),
+        Right: NumGet(bottomRight, 0, "Int"),
+        Bottom: NumGet(bottomRight, 4, "Int")
+    }
+}
+
+GetDesktopItemName(listHwnd, itemIndex) {
+    static LVM_GETITEMTEXTW := 0x1073
+    static LVIF_TEXT := 0x0001
+
+    lvItemSize := GetLvItemStructBytes()
+    textBytes := DESKTOP_LVITEM_TEXT_CHARS * 2
+    requiredSize := lvItemSize + textBytes
+    ctx := GetDesktopListViewRemoteContext(listHwnd, requiredSize)
+    if (!ctx)
+        return ""
+
+    request := Buffer(requiredSize, 0)
+    NumPut("UInt", LVIF_TEXT, request, 0)
+    NumPut("Int", itemIndex, request, 4)
+    NumPut("Int", 0, request, 8)
+    NumPut("Ptr", ctx.RemotePtr + lvItemSize, request, GetLvItemTextPtrOffset())
+    NumPut("Int", DESKTOP_LVITEM_TEXT_CHARS, request, GetLvItemTextMaxOffset())
+
+    bytesDone := 0
+    if (!DllCall("WriteProcessMemory", "Ptr", ctx.Process, "Ptr", ctx.RemotePtr, "Ptr", request.Ptr, "UPtr", request.Size, "UPtr*", &bytesDone))
+        return ""
+
+    charCount := DllCall("SendMessageW", "Ptr", listHwnd, "UInt", LVM_GETITEMTEXTW, "Ptr", itemIndex, "Ptr", ctx.RemotePtr, "Ptr")
+    if (charCount <= 0)
+        return ""
+
+    textBuffer := Buffer(textBytes, 0)
+    if (!DllCall("ReadProcessMemory", "Ptr", ctx.Process, "Ptr", ctx.RemotePtr + lvItemSize, "Ptr", textBuffer.Ptr, "UPtr", textBuffer.Size, "UPtr*", &bytesDone))
+        return ""
+
+    return StrGet(textBuffer.Ptr, DESKTOP_LVITEM_TEXT_CHARS, "UTF-16")
+}
+
+GetLvItemTextPtrOffset() {
+    return A_PtrSize = 8 ? 24 : 20
+}
+
+GetLvItemTextMaxOffset() {
+    return A_PtrSize = 8 ? 32 : 24
+}
+
+GetLvItemStructBytes() {
+    return A_PtrSize = 8 ? 88 : 60
+}
+
+SendListViewStructMessage(listHwnd, msg, wParam, localBuffer, &result, readBack := true) {
+    result := 0
+    ctx := GetDesktopListViewRemoteContext(listHwnd, localBuffer.Size)
+    if (!ctx)
+        return false
+
+    bytesDone := 0
+    if (!DllCall("WriteProcessMemory", "Ptr", ctx.Process, "Ptr", ctx.RemotePtr, "Ptr", localBuffer.Ptr, "UPtr", localBuffer.Size, "UPtr*", &bytesDone))
+        return false
+
+    result := DllCall("SendMessageW", "Ptr", listHwnd, "UInt", msg, "Ptr", wParam, "Ptr", ctx.RemotePtr, "Ptr")
+
+    if (readBack && !DllCall("ReadProcessMemory", "Ptr", ctx.Process, "Ptr", ctx.RemotePtr, "Ptr", localBuffer.Ptr, "UPtr", localBuffer.Size, "UPtr*", &bytesDone))
+        return false
+
+    return true
+}
+
+GetDesktopListViewRemoteContext(listHwnd, requiredSize) {
+    global DesktopRemoteListHwnd, DesktopRemotePid, DesktopRemoteProcessHandle, DesktopRemotePtr, DesktopRemoteSize
 
     pid := 0
     DllCall("GetWindowThreadProcessId", "Ptr", listHwnd, "UInt*", &pid)
     if (!pid)
         return false
 
+    if (DesktopRemoteListHwnd = listHwnd
+        && DesktopRemotePid = pid
+        && DesktopRemoteProcessHandle
+        && DesktopRemotePtr
+        && DesktopRemoteSize >= requiredSize) {
+        return { Process: DesktopRemoteProcessHandle, RemotePtr: DesktopRemotePtr, Size: DesktopRemoteSize }
+    }
+
+    CleanupDesktopListViewRemoteBuffer()
+
     desiredAccess := PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_LIMITED_INFORMATION
     processHandle := DllCall("OpenProcess", "UInt", desiredAccess, "Int", false, "UInt", pid, "Ptr")
     if (!processHandle)
         return false
 
-    remotePtr := 0
-    try {
-        remotePtr := DllCall("VirtualAllocEx", "Ptr", processHandle, "Ptr", 0, "UPtr", rect.Size, "UInt", MEM_COMMIT_RESERVE, "UInt", PAGE_READWRITE, "Ptr")
-        if (!remotePtr)
-            return false
-
-        bytesDone := 0
-        if (!DllCall("WriteProcessMemory", "Ptr", processHandle, "Ptr", remotePtr, "Ptr", rect.Ptr, "UPtr", rect.Size, "UPtr*", &bytesDone))
-            return false
-
-        result := DllCall("SendMessageW", "Ptr", listHwnd, "UInt", LVM_GETITEMRECT, "Ptr", itemIndex, "Ptr", remotePtr, "Ptr")
-        if (!result)
-            return false
-
-        bytesDone := 0
-        if (!DllCall("ReadProcessMemory", "Ptr", processHandle, "Ptr", remotePtr, "Ptr", rect.Ptr, "UPtr", rect.Size, "UPtr*", &bytesDone))
-            return false
-
-        topLeft := Buffer(8, 0)
-        bottomRight := Buffer(8, 0)
-        NumPut("Int", NumGet(rect, 0, "Int"), topLeft, 0)
-        NumPut("Int", NumGet(rect, 4, "Int"), topLeft, 4)
-        NumPut("Int", NumGet(rect, 8, "Int"), bottomRight, 0)
-        NumPut("Int", NumGet(rect, 12, "Int"), bottomRight, 4)
-
-        if (!DllCall("ClientToScreen", "Ptr", listHwnd, "Ptr", topLeft.Ptr, "Int"))
-            return false
-        if (!DllCall("ClientToScreen", "Ptr", listHwnd, "Ptr", bottomRight.Ptr, "Int"))
-            return false
-
-        return {
-            Left: NumGet(topLeft, 0, "Int"),
-            Top: NumGet(topLeft, 4, "Int"),
-            Right: NumGet(bottomRight, 0, "Int"),
-            Bottom: NumGet(bottomRight, 4, "Int")
-        }
-    } finally {
-        if (remotePtr)
-            DllCall("VirtualFreeEx", "Ptr", processHandle, "Ptr", remotePtr, "UPtr", 0, "UInt", MEM_RELEASE, "Int")
+    remoteSize := Max(requiredSize, DESKTOP_REMOTE_BUFFER_BYTES)
+    remotePtr := DllCall("VirtualAllocEx", "Ptr", processHandle, "Ptr", 0, "UPtr", remoteSize, "UInt", MEM_COMMIT_RESERVE, "UInt", PAGE_READWRITE, "Ptr")
+    if (!remotePtr) {
         DllCall("CloseHandle", "Ptr", processHandle, "Int")
+        return false
     }
+
+    DesktopRemoteListHwnd := listHwnd
+    DesktopRemotePid := pid
+    DesktopRemoteProcessHandle := processHandle
+    DesktopRemotePtr := remotePtr
+    DesktopRemoteSize := remoteSize
+    return { Process: DesktopRemoteProcessHandle, RemotePtr: DesktopRemotePtr, Size: DesktopRemoteSize }
 }
 
-GetDesktopItemName(listHwnd, itemIndex) {
-    ownerHwnd := DllCall("GetAncestor", "Ptr", listHwnd, "UInt", 2, "Ptr")
-    if (!ownerHwnd)
-        ownerHwnd := listHwnd
+CleanupDesktopListViewRemoteBuffer(*) {
+    global DesktopRemoteListHwnd, DesktopRemotePid, DesktopRemoteProcessHandle, DesktopRemotePtr, DesktopRemoteSize
 
-    try {
-        rowsText := ListViewGetContent("Col1", listHwnd, "ahk_id " ownerHwnd)
-    } catch {
-        return ""
-    }
+    if (DesktopRemotePtr && DesktopRemoteProcessHandle)
+        try DllCall("VirtualFreeEx", "Ptr", DesktopRemoteProcessHandle, "Ptr", DesktopRemotePtr, "UPtr", 0, "UInt", MEM_RELEASE, "Int")
+    if (DesktopRemoteProcessHandle)
+        try DllCall("CloseHandle", "Ptr", DesktopRemoteProcessHandle, "Int")
 
-    if (!rowsText)
-        return ""
-
-    rows := StrSplit(RTrim(rowsText, "`r`n"), "`n")
-    rowNumber := itemIndex + 1
-    if (rowNumber < 1 || rowNumber > rows.Length)
-        return ""
-
-    return RTrim(rows[rowNumber], "`r")
+    DesktopRemoteListHwnd := 0
+    DesktopRemotePid := 0
+    DesktopRemoteProcessHandle := 0
+    DesktopRemotePtr := 0
+    DesktopRemoteSize := 0
 }
 
 ResolveDesktopFolder(itemName) {
@@ -1024,12 +1149,10 @@ GetShortcutTarget(linkPath) {
 }
 
 ShowFolderMenu(folderPath, iconRect := false, page := 1, showX := "", showY := "") {
-    global MenuShowing, ActiveMenus, CurrentPreviewPath, CurrentMenuHandle, CurrentMenuPosition, LazyMenuByHandle, MenuPreviewByKey, MenuOpenOnClickByKey
+    global MenuShowing, ActiveMenus, LazyMenuByHandle, MenuPreviewByKey, MenuOpenOnClickByKey
 
     MenuShowing := true
-    CurrentPreviewPath := ""
-    CurrentMenuHandle := 0
-    CurrentMenuPosition := -1
+    ResetMenuSelectionState()
     ActiveMenus := []
     LazyMenuByHandle := Map()
     MenuPreviewByKey := Map()
@@ -1059,9 +1182,7 @@ ShowFolderMenu(folderPath, iconRect := false, page := 1, showX := "", showY := "
         LazyMenuByHandle := Map()
         MenuPreviewByKey := Map()
         MenuOpenOnClickByKey := Map()
-        CurrentPreviewPath := ""
-        CurrentMenuHandle := 0
-        CurrentMenuPosition := -1
+        ResetMenuSelectionState()
         TrimPathIconCache()
         MenuShowing := false
         ClearWatcherState()
@@ -1209,17 +1330,13 @@ HandleMenuSelect(wParam, lParam, msg, hwnd) {
         return
 
     if (!lParam) {
-        CurrentPreviewPath := ""
-        CurrentMenuHandle := 0
-        CurrentMenuPosition := -1
+        ResetMenuSelectionState()
         return
     }
 
     flags := (wParam >> 16) & 0xFFFF
     if (flags & MF_SEPARATOR) {
-        CurrentPreviewPath := ""
-        CurrentMenuHandle := 0
-        CurrentMenuPosition := -1
+        ResetMenuSelectionState()
         return
     }
 
@@ -1470,7 +1587,7 @@ TrimPathIconCache() {
 }
 
 TryGetShellIconHandle(itemPath, attributes, flags) {
-    shFileInfo := Buffer(A_PtrSize + 688, 0)
+    shFileInfo := Buffer(A_PtrSize + SHFILEINFO_EXTRA_BYTES, 0)
     result := DllCall("Shell32\SHGetFileInfoW",
         "Str", itemPath,
         "UInt", attributes,
@@ -1508,10 +1625,10 @@ OpenPath(path) {
         if (DirExist(path)) {
             DllCall("User32\AllowSetForegroundWindow", "Int", -1, "Int")
             Run "explorer.exe " QuoteCommandArg(path)
-            SetTimer(() => ActivateWindowByPath(path, openStartedAt), -120)
+            SetTimer(() => ActivateWindowByPath(path, openStartedAt), -FOLDER_ACTIVATE_RETRY_MS)
         } else {
             Run path
-            SetTimer(() => ActivateWindowByPath(path, openStartedAt), -300)
+            SetTimer(() => ActivateWindowByPath(path, openStartedAt), -FILE_ACTIVATE_DELAY_MS)
         }
     }
 }
@@ -1525,8 +1642,8 @@ ActivateWindowByPath(path, startedAt := 0) {
             if (ActivateFolderWindow(path))
                 return true
 
-            if (A_TickCount - startedAt < 2500) {
-                SetTimer(() => ActivateWindowByPath(path, startedAt), -120)
+            if (A_TickCount - startedAt < FOLDER_ACTIVATE_TIMEOUT_MS) {
+                SetTimer(() => ActivateWindowByPath(path, startedAt), -FOLDER_ACTIVATE_RETRY_MS)
                 return false
             }
 
@@ -1716,6 +1833,6 @@ UpdateExplorerInfoTipsTrayCheck() {
 
 RestartExplorer() {
     try ProcessClose "explorer.exe"
-    Sleep 1200
+    Sleep EXPLORER_RESTART_DELAY_MS
     try Run "explorer.exe"
 }
