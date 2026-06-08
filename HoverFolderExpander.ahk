@@ -1788,13 +1788,64 @@ OpenPath(path) {
         openStartedAt := A_TickCount
         if (DirExist(path)) {
             DllCall("User32\AllowSetForegroundWindow", "Int", -1, "Int")
-            Run "explorer.exe " QuoteCommandArg(path)
+            Run "explorer.exe " QuoteCommandArg(GetExplorerFolderOpenTarget(path))
             SetTimer(() => ActivateWindowByPath(path, openStartedAt), -FOLDER_ACTIVATE_RETRY_MS)
         } else {
             Run path
             SetTimer(() => ActivateWindowByPath(path, openStartedAt), -FILE_ACTIVATE_DELAY_MS)
         }
     }
+}
+
+GetExplorerFolderOpenTarget(path) {
+    desktopShellPath := TryMakeDesktopShellPath(path)
+    return desktopShellPath ? desktopShellPath : path
+}
+
+TryMakeDesktopShellPath(path) {
+    normalizedPath := NormalizePathForCompare(path)
+    if (!normalizedPath)
+        return ""
+
+    pathWithSlashes := TrimTrailingPathSlash(path)
+    for desktopDir in GetDesktopDirs() {
+        normalizedDesktop := NormalizePathForCompare(desktopDir)
+        if (!normalizedDesktop)
+            continue
+
+        shellRoot := GetDesktopShellRoot(desktopDir)
+        if (!shellRoot)
+            continue
+
+        if (normalizedPath = normalizedDesktop)
+            return shellRoot
+
+        desktopPrefix := normalizedDesktop "\"
+        if (SubStr(normalizedPath, 1, StrLen(desktopPrefix)) = desktopPrefix) {
+            desktopWithSlashes := TrimTrailingPathSlash(desktopDir)
+            relativePath := SubStr(pathWithSlashes, StrLen(desktopWithSlashes) + 2)
+            return relativePath ? shellRoot "\" relativePath : shellRoot
+        }
+    }
+
+    return ""
+}
+
+GetDesktopShellRoot(desktopDir) {
+    if (A_Desktop && NormalizePathForCompare(desktopDir) = NormalizePathForCompare(A_Desktop))
+        return "shell:Desktop"
+    if (A_DesktopCommon && NormalizePathForCompare(desktopDir) = NormalizePathForCompare(A_DesktopCommon))
+        return "shell:Common Desktop"
+
+    return ""
+}
+
+TrimTrailingPathSlash(path) {
+    normalized := StrReplace(path, "/", "\")
+    while (StrLen(normalized) > 3 && SubStr(normalized, StrLen(normalized), 1) = "\")
+        normalized := SubStr(normalized, 1, StrLen(normalized) - 1)
+
+    return normalized
 }
 
 ActivateWindowByPath(path, startedAt := 0) {
