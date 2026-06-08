@@ -19,6 +19,8 @@ global MENU_GUARD_HEIGHT := 1200 ; watcher 菜单安全区的兜底高度
 global MENU_MOUSE_SUPPRESS_MS := 500 ; 菜单文件夹点击被处理后吞掉鼠标抬起的时间
 global MENU_OPEN_CLICK_DEBOUNCE_MS := 300 ; 防止一次点击重复触发打开文件夹
 global DESKTOP_HIT_CACHE_MS := 180 ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
+global DESKTOP_RESOLVE_CACHE_TTL_MS := 3000 ; 桌面图标名解析结果缓存多久，减少重复检查快捷方式和文件夹
+global DESKTOP_RESOLVE_CACHE_LIMIT := 256 ; 桌面图标解析缓存上限
 global WATCHER_CLOSE_REPEAT_MS := 300 ; watcher 重复发送 Esc 的最短间隔
 global WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS := 650 ; watcher 已关闭菜单后延后重做桌面命中检测
 global DESKTOP_REMOTE_BUFFER_BYTES := 4096 ; 桌面 ListView 跨进程消息复用的远程缓冲区大小
@@ -31,6 +33,8 @@ global MEM_COMMIT_RESERVE := 0x3000
 global MEM_RELEASE := 0x8000
 global PAGE_READWRITE := 0x04
 global ICON_PATH_CACHE_LIMIT := 128 ; exe/lnk/ico/url 这类按路径取图标的缓存上限
+global MENU_ENTRY_CACHE_TTL_MS := 30000 ; 文件夹菜单内容缓存的安全刷新间隔
+global MENU_ENTRY_CACHE_LIMIT := 96 ; 文件夹菜单内容缓存上限
 global SHFILEINFO_EXTRA_BYTES := 688 ; SHFILEINFOW 里固定字符数组部分的字节数
 global FOLDER_ACTIVATE_RETRY_MS := 120 ; 打开文件夹后重试激活资源管理器窗口的间隔
 global FOLDER_ACTIVATE_TIMEOUT_MS := 2500 ; 打开文件夹后查找目标窗口的最长时间
@@ -64,6 +68,10 @@ global WatcherLastCloseTick := 0
 global WatcherNextHitTestTick := 0
 global IconHandleCache := Map()
 global IconPathCacheKeys := []
+global MenuEntryCache := Map()
+global MenuEntryCacheKeys := []
+global DesktopResolveCache := Map()
+global DesktopResolveCacheKeys := []
 global DesktopRemoteListHwnd := 0
 global DesktopRemotePid := 0
 global DesktopRemoteProcessHandle := 0
@@ -80,9 +88,7 @@ global PendingMenuOpenClickTick := 0
 global MainMutexHandle := 0
 global QuickLookExePath := ""
 global STARTUP_SHORTCUT_NAME := "Hover Folder Expander.lnk"
-global STARTUP_TRAY_LABEL := "Start with Windows"
 global EXPLORER_ADVANCED_REG := "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
-global EXPLORER_INFOTIPS_TRAY_LABEL := "Explorer InfoTips"
 
 if (IsWatcherMode()) {
     StartWatcherMode()
@@ -1157,6 +1163,16 @@ ResolveDesktopFolder(itemName) {
     if (!itemName)
         return false
 
+    cacheKey := GetDesktopResolveCacheKey(itemName)
+    if (TryGetDesktopResolveCache(cacheKey, &cachedResult))
+        return cachedResult
+
+    result := ResolveDesktopFolderUncached(itemName)
+    RememberDesktopResolveCache(cacheKey, result)
+    return result
+}
+
+ResolveDesktopFolderUncached(itemName) {
     for desktopDir in GetDesktopDirs() {
         folderPath := desktopDir "\" itemName
         if (DirExist(folderPath) && !IsHiddenOrSystem(folderPath))
@@ -1178,6 +1194,64 @@ ResolveDesktopFolder(itemName) {
     }
 
     return false
+}
+
+GetDesktopResolveCacheKey(itemName) {
+    return StrLower(itemName) "|" GetDesktopResolveScopeSignature()
+}
+
+GetDesktopResolveScopeSignature() {
+    signature := ""
+    for desktopDir in GetDesktopDirs() {
+        signature .= "|" NormalizePathForCompare(desktopDir) ":" GetFileSignature(desktopDir)
+    }
+    return signature
+}
+
+TryGetDesktopResolveCache(cacheKey, &result) {
+    global DESKTOP_RESOLVE_CACHE_TTL_MS, DesktopResolveCache
+
+    result := false
+    if (!cacheKey || !DesktopResolveCache.Has(cacheKey))
+        return false
+
+    cached := DesktopResolveCache[cacheKey]
+    if (A_TickCount - cached.Tick > DESKTOP_RESOLVE_CACHE_TTL_MS)
+        return false
+
+    cached.Tick := A_TickCount
+    result := CloneDesktopResolveResult(cached.Result)
+    return true
+}
+
+RememberDesktopResolveCache(cacheKey, result) {
+    global DESKTOP_RESOLVE_CACHE_LIMIT, DesktopResolveCache, DesktopResolveCacheKeys
+
+    if (!cacheKey)
+        return
+
+    if (!DesktopResolveCache.Has(cacheKey))
+        DesktopResolveCacheKeys.Push(cacheKey)
+
+    DesktopResolveCache[cacheKey] := { Tick: A_TickCount, Result: CloneDesktopResolveResult(result) }
+    TrimDesktopResolveCache()
+}
+
+CloneDesktopResolveResult(result) {
+    if (!result)
+        return false
+
+    return { Path: result.Path, Source: result.Source }
+}
+
+TrimDesktopResolveCache() {
+    global DESKTOP_RESOLVE_CACHE_LIMIT, DesktopResolveCache, DesktopResolveCacheKeys
+
+    while (DesktopResolveCacheKeys.Length > DESKTOP_RESOLVE_CACHE_LIMIT) {
+        cacheKey := DesktopResolveCacheKeys.RemoveAt(1)
+        if (DesktopResolveCache.Has(cacheKey))
+            DesktopResolveCache.Delete(cacheKey)
+    }
 }
 
 GetDesktopDirs() {
@@ -1478,6 +1552,26 @@ GetMenuPositionByItemId(hMenu, itemId) {
 }
 
 CollectMenuEntries(folderPath) {
+    global MenuEntryCache
+
+    cacheKey := GetMenuEntryCacheKey(folderPath)
+    signature := GetFileSignature(folderPath)
+    if (signature && MenuEntryCache.Has(cacheKey)) {
+        cached := MenuEntryCache[cacheKey]
+        if (cached.Signature = signature && A_TickCount - cached.Tick <= MENU_ENTRY_CACHE_TTL_MS) {
+            cached.Tick := A_TickCount
+            return cached.Entries
+        }
+    }
+
+    entries := ReadMenuEntries(folderPath)
+    if (signature && !entries.ReadError)
+        RememberMenuEntries(cacheKey, signature, entries)
+
+    return entries
+}
+
+ReadMenuEntries(folderPath) {
     folders := []
     files := []
     readError := false
@@ -1501,6 +1595,34 @@ CollectMenuEntries(folderPath) {
     SortEntriesByName(folders)
     SortEntriesByName(files)
     return { Folders: folders, Files: files, ReadError: readError }
+}
+
+GetMenuEntryCacheKey(folderPath) {
+    cacheKey := NormalizePathForCompare(folderPath)
+    return cacheKey ? cacheKey : folderPath
+}
+
+RememberMenuEntries(cacheKey, signature, entries) {
+    global MenuEntryCache, MenuEntryCacheKeys
+
+    if (!cacheKey)
+        return
+
+    if (!MenuEntryCache.Has(cacheKey))
+        MenuEntryCacheKeys.Push(cacheKey)
+
+    MenuEntryCache[cacheKey] := { Signature: signature, Tick: A_TickCount, Entries: entries }
+    TrimMenuEntryCache()
+}
+
+TrimMenuEntryCache() {
+    global MENU_ENTRY_CACHE_LIMIT, MenuEntryCache, MenuEntryCacheKeys
+
+    while (MenuEntryCacheKeys.Length > MENU_ENTRY_CACHE_LIMIT) {
+        cacheKey := MenuEntryCacheKeys.RemoveAt(1)
+        if (MenuEntryCache.Has(cacheKey))
+            MenuEntryCache.Delete(cacheKey)
+    }
 }
 
 SortEntriesByName(entries) {
@@ -1833,19 +1955,19 @@ HasHiddenOrSystemAttrib(attrib) {
 }
 
 SetupTray() {
-    global EXPLORER_INFOTIPS_TRAY_LABEL, STARTUP_TRAY_LABEL
+    enabledLabel := TrayText("enabled")
 
     A_TrayMenu.Delete()
-    A_TrayMenu.Add("Enabled", ToggleEnabled)
-    A_TrayMenu.Check("Enabled")
-    A_TrayMenu.Add(STARTUP_TRAY_LABEL, ToggleStartWithWindows)
+    A_TrayMenu.Add(enabledLabel, ToggleEnabled)
+    UpdateEnabledTrayCheck()
+    A_TrayMenu.Add(TrayText("startup"), ToggleStartWithWindows)
     UpdateStartWithWindowsTrayCheck()
-    A_TrayMenu.Add(EXPLORER_INFOTIPS_TRAY_LABEL, ToggleExplorerInfoTips)
+    A_TrayMenu.Add(TrayText("infotips"), ToggleExplorerInfoTips)
     UpdateExplorerInfoTipsTrayCheck()
     A_TrayMenu.Add()
-    A_TrayMenu.Add("Reload", (*) => Reload())
-    A_TrayMenu.Add("Exit", (*) => ExitApp())
-    A_TrayMenu.Default := "Enabled"
+    A_TrayMenu.Add(TrayText("reload"), (*) => Reload())
+    A_TrayMenu.Add(TrayText("exit"), (*) => ExitApp())
+    A_TrayMenu.Default := enabledLabel
     A_IconTip := "Hover Folder Expander"
 }
 
@@ -1858,10 +1980,39 @@ ToggleEnabled(*) {
     LastShownKey := ""
     ClearWatcherState()
 
+    UpdateEnabledTrayCheck()
+}
+
+UpdateEnabledTrayCheck() {
+    global Enabled
+
     if (Enabled)
-        A_TrayMenu.Check("Enabled")
+        A_TrayMenu.Check(TrayText("enabled"))
     else
-        A_TrayMenu.Uncheck("Enabled")
+        A_TrayMenu.Uncheck(TrayText("enabled"))
+}
+
+TrayText(key) {
+    chinese := IsChineseSystemLanguage()
+
+    switch key {
+        case "enabled":
+            return chinese ? "启用" : "Enabled"
+        case "startup":
+            return chinese ? "开机自启" : "Start with Windows"
+        case "infotips":
+            return chinese ? "资源管理器提示" : "Explorer InfoTips"
+        case "reload":
+            return chinese ? "重新加载" : "Reload"
+        case "exit":
+            return chinese ? "退出" : "Exit"
+    }
+
+    return key
+}
+
+IsChineseSystemLanguage() {
+    return RegExMatch(A_Language, "i)^(0004|0404|0804|0C04|1004|1404)$")
 }
 
 ToggleStartWithWindows(*) {
@@ -1928,12 +2079,10 @@ GetStartupShortcutPath() {
 }
 
 UpdateStartWithWindowsTrayCheck() {
-    global STARTUP_TRAY_LABEL
-
     if (StartWithWindowsEnabled())
-        A_TrayMenu.Check(STARTUP_TRAY_LABEL)
+        A_TrayMenu.Check(TrayText("startup"))
     else
-        A_TrayMenu.Uncheck(STARTUP_TRAY_LABEL)
+        A_TrayMenu.Uncheck(TrayText("startup"))
 }
 
 ToggleExplorerInfoTips(*) {
@@ -1957,12 +2106,10 @@ SetExplorerInfoTips(enabled) {
 }
 
 UpdateExplorerInfoTipsTrayCheck() {
-    global EXPLORER_INFOTIPS_TRAY_LABEL
-
     if (ExplorerInfoTipsEnabled())
-        A_TrayMenu.Check(EXPLORER_INFOTIPS_TRAY_LABEL)
+        A_TrayMenu.Check(TrayText("infotips"))
     else
-        A_TrayMenu.Uncheck(EXPLORER_INFOTIPS_TRAY_LABEL)
+        A_TrayMenu.Uncheck(TrayText("infotips"))
 }
 
 RestartExplorer() {
