@@ -39,6 +39,8 @@ global EXPLORER_RESTART_DELAY_MS := 1200 ; 切换 Explorer 设置后等待重启
 global SINGLE_INSTANCE_CLOSE_WAIT_MS := 250 ; 启动时等待旧主进程退出的时间
 global SINGLE_INSTANCE_RETRY_MS := 100 ; 旧主进程释放互斥量后的重试间隔
 global SINGLE_INSTANCE_RETRY_COUNT := 10 ; 等待旧主进程释放互斥量的重试次数
+global STARTUP_WARMUP_DELAY_MS := 1000 ; 启动后延迟预热桌面读取和常用 Shell 图标缓存
+global STARTUP_ICON_WARMUP_STEP_MS := 25 ; 分段预热图标，避免一次性阻塞主循环
 global MAIN_MUTEX_NAME := "Local\HoverFolderExpander.Main" ; 主进程命名互斥量，替代 WMI 扫描
 global WATCHER_ARG := "--watcher" ; 启动守护进程时使用的命令行标记
 global PID_FILE := A_Temp "\HoverFolderExpander.main.pid" ; 主进程 PID 临时文件，用于避免重复运行
@@ -77,6 +79,8 @@ global PendingMenuOpenClickPath := ""
 global PendingMenuOpenClickTick := 0
 global MainMutexHandle := 0
 global QuickLookExePath := ""
+global STARTUP_SHORTCUT_NAME := "Hover Folder Expander.lnk"
+global STARTUP_TRAY_LABEL := "Start with Windows"
 global EXPLORER_ADVANCED_REG := "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
 global EXPLORER_INFOTIPS_TRAY_LABEL := "Explorer InfoTips"
 
@@ -94,7 +98,7 @@ IsWatcherMode() {
 }
 
 StartMain() {
-    global POLL_MS
+    global POLL_MS, STARTUP_WARMUP_DELAY_MS
 
     EnsureSingleMainInstance()
     ClearWatcherState()
@@ -105,6 +109,7 @@ StartMain() {
     SetupTray()
     SetupPointerActionHooks()
     LaunchWatcher()
+    SetTimer WarmStartupCaches, -STARTUP_WARMUP_DELAY_MS
     SetTimer WatchMouse, POLL_MS
 }
 
@@ -117,6 +122,61 @@ StartWatcherMode() {
     OnExit CleanupWatcher
     SetupWatcherPointerActionHooks()
     SetTimer WatchNativeMenuTarget, POLL_MS
+}
+
+WarmStartupCaches(*) {
+    try WarmDesktopListViewCache()
+    try WarmNextShellIconCacheEntry(true)
+}
+
+WarmDesktopListViewCache() {
+    global DESKTOP_REMOTE_BUFFER_BYTES
+
+    listHwnd := GetDesktopListViewHwnd()
+    if (!listHwnd)
+        return false
+
+    return GetDesktopListViewRemoteContext(listHwnd, DESKTOP_REMOTE_BUFFER_BYTES) ? true : false
+}
+
+WarmNextShellIconCacheEntry(reset := false) {
+    global STARTUP_ICON_WARMUP_STEP_MS
+    static warmupItems := false
+    static nextIndex := 1
+
+    if (reset || !warmupItems) {
+        warmupItems := [
+            ["Folder", true],
+            ["warmup.txt", false],
+            ["warmup.md", false],
+            ["warmup.ahk", false],
+            ["warmup.ini", false],
+            ["warmup.json", false],
+            ["warmup.html", false],
+            ["warmup.css", false],
+            ["warmup.js", false],
+            ["warmup.pdf", false],
+            ["warmup.docx", false],
+            ["warmup.xlsx", false],
+            ["warmup.pptx", false],
+            ["warmup.png", false],
+            ["warmup.jpg", false],
+            ["warmup.zip", false],
+            ["warmup.7z", false],
+            ["warmup.rar", false]
+        ]
+        nextIndex := 1
+    }
+
+    if (nextIndex > warmupItems.Length)
+        return
+
+    item := warmupItems[nextIndex]
+    nextIndex += 1
+    try GetShellIconHandle(item[1], item[2])
+
+    if (nextIndex <= warmupItems.Length)
+        SetTimer WarmNextShellIconCacheEntry, -STARTUP_ICON_WARMUP_STEP_MS
 }
 
 EnsureSingleMainInstance() {
@@ -1773,11 +1833,13 @@ HasHiddenOrSystemAttrib(attrib) {
 }
 
 SetupTray() {
-    global EXPLORER_INFOTIPS_TRAY_LABEL
+    global EXPLORER_INFOTIPS_TRAY_LABEL, STARTUP_TRAY_LABEL
 
     A_TrayMenu.Delete()
     A_TrayMenu.Add("Enabled", ToggleEnabled)
     A_TrayMenu.Check("Enabled")
+    A_TrayMenu.Add(STARTUP_TRAY_LABEL, ToggleStartWithWindows)
+    UpdateStartWithWindowsTrayCheck()
     A_TrayMenu.Add(EXPLORER_INFOTIPS_TRAY_LABEL, ToggleExplorerInfoTips)
     UpdateExplorerInfoTipsTrayCheck()
     A_TrayMenu.Add()
@@ -1800,6 +1862,78 @@ ToggleEnabled(*) {
         A_TrayMenu.Check("Enabled")
     else
         A_TrayMenu.Uncheck("Enabled")
+}
+
+ToggleStartWithWindows(*) {
+    enabled := !StartWithWindowsEnabled()
+    if (SetStartWithWindows(enabled))
+        UpdateStartWithWindowsTrayCheck()
+}
+
+StartWithWindowsEnabled() {
+    linkPath := GetStartupShortcutPath()
+    if (!FileExist(linkPath))
+        return false
+
+    try {
+        shortcut := ComObject("WScript.Shell").CreateShortcut(linkPath)
+        targetPath := NormalizePathForCompare(shortcut.TargetPath)
+        scriptPath := NormalizePathForCompare(A_ScriptFullPath)
+        ahkPath := NormalizePathForCompare(A_AhkPath)
+        args := NormalizePathForCompare(shortcut.Arguments)
+
+        return targetPath = scriptPath || (targetPath = ahkPath && InStr(args, scriptPath))
+    } catch {
+        return false
+    }
+}
+
+SetStartWithWindows(enabled) {
+    linkPath := GetStartupShortcutPath()
+
+    if (!enabled) {
+        if (FileExist(linkPath))
+            try FileDelete linkPath
+        return !FileExist(linkPath)
+    }
+
+    return CreateStartupShortcut(linkPath)
+}
+
+CreateStartupShortcut(linkPath) {
+    try {
+        shortcut := ComObject("WScript.Shell").CreateShortcut(linkPath)
+        if (A_IsCompiled) {
+            shortcut.TargetPath := A_ScriptFullPath
+            shortcut.Arguments := ""
+            shortcut.IconLocation := A_ScriptFullPath ",0"
+        } else {
+            shortcut.TargetPath := A_AhkPath
+            shortcut.Arguments := QuoteCommandArg(A_ScriptFullPath)
+            shortcut.IconLocation := A_AhkPath ",0"
+        }
+        shortcut.WorkingDirectory := A_ScriptDir
+        shortcut.Description := "Hover Folder Expander"
+        shortcut.Save()
+        return true
+    } catch {
+        return false
+    }
+}
+
+GetStartupShortcutPath() {
+    global STARTUP_SHORTCUT_NAME
+
+    return A_Startup "\" STARTUP_SHORTCUT_NAME
+}
+
+UpdateStartWithWindowsTrayCheck() {
+    global STARTUP_TRAY_LABEL
+
+    if (StartWithWindowsEnabled())
+        A_TrayMenu.Check(STARTUP_TRAY_LABEL)
+    else
+        A_TrayMenu.Uncheck(STARTUP_TRAY_LABEL)
 }
 
 ToggleExplorerInfoTips(*) {
