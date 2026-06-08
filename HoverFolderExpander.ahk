@@ -13,9 +13,6 @@ global CONTEXT_BLOCK_MS := 900 ; 右键菜单/原生菜单出现后暂停触发�
 global MAX_ITEMS_PER_MENU := 45 ; 每一页菜单最多显示多少个条目，超出后分页
 global MAX_DEPTH := 5 ; 子文件夹级联菜单的最大递归层数
 global MENU_ICON_SIZE := 16 ; 菜单项图标大小，单位像素
-global MENU_GUARD_MARGIN := 16 ; watcher 判断菜单附近安全区时使用的边距
-global MENU_GUARD_WIDTH := 640 ; watcher 菜单安全区的兜底宽度
-global MENU_GUARD_HEIGHT := 1200 ; watcher 菜单安全区的兜底高度
 global MENU_MOUSE_SUPPRESS_MS := 500 ; 菜单文件夹点击被处理后吞掉鼠标抬起的时间
 global MENU_OPEN_CLICK_DEBOUNCE_MS := 300 ; 防止一次点击重复触发打开文件夹
 global DESKTOP_HIT_CACHE_MS := 180 ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
@@ -356,15 +353,6 @@ GetNativeMenuUnderMouse() {
         return controlHwnd
 
     return 0
-}
-
-MakeMenuGuardRect(menuX, menuY) {
-    return {
-        Left: menuX - MENU_GUARD_MARGIN,
-        Top: menuY - MENU_GUARD_MARGIN,
-        Right: menuX + MENU_GUARD_WIDTH,
-        Bottom: menuY + MENU_GUARD_HEIGHT
-    }
 }
 
 IsNativeMenuWindow(hwnd) {
@@ -850,7 +838,7 @@ ResetMenuSelectionState() {
     CurrentMenuPosition := -1
 }
 
-GetDesktopFolderUnderMouse(useCache := true) {
+GetDesktopFolderUnderMouse() {
     global DESKTOP_HIT_CACHE_MS
     static lastListHwnd := 0
     static lastMouseX := ""
@@ -867,8 +855,7 @@ GetDesktopFolderUnderMouse(useCache := true) {
     }
 
     MouseGetPos &mouseX, &mouseY, &windowHwnd, &controlHwnd, 2
-    canUseCachedHit := (useCache
-        && lastTick
+    canUseCachedHit := (lastTick
         && listHwnd = lastListHwnd
         && windowHwnd = lastWindowHwnd
         && controlHwnd = lastControlHwnd
@@ -1088,7 +1075,7 @@ GetLvItemStructBytes() {
     return A_PtrSize = 8 ? 88 : 60
 }
 
-SendListViewStructMessage(listHwnd, msg, wParam, localBuffer, &result, readBack := true) {
+SendListViewStructMessage(listHwnd, msg, wParam, localBuffer, &result) {
     result := 0
     ctx := GetDesktopListViewRemoteContext(listHwnd, localBuffer.Size)
     if (!ctx)
@@ -1100,7 +1087,7 @@ SendListViewStructMessage(listHwnd, msg, wParam, localBuffer, &result, readBack 
 
     result := DllCall("SendMessageW", "Ptr", listHwnd, "UInt", msg, "Ptr", wParam, "Ptr", ctx.RemotePtr, "Ptr")
 
-    if (readBack && !DllCall("ReadProcessMemory", "Ptr", ctx.Process, "Ptr", ctx.RemotePtr, "Ptr", localBuffer.Ptr, "UPtr", localBuffer.Size, "UPtr*", &bytesDone))
+    if (!DllCall("ReadProcessMemory", "Ptr", ctx.Process, "Ptr", ctx.RemotePtr, "Ptr", localBuffer.Ptr, "UPtr", localBuffer.Size, "UPtr*", &bytesDone))
         return false
 
     return true
@@ -1282,7 +1269,7 @@ GetShortcutTarget(linkPath) {
     }
 }
 
-ShowFolderMenu(folderPath, iconRect := false, page := 1, showX := "", showY := "") {
+ShowFolderMenu(folderPath, iconRect := false) {
     global MenuShowing, ActiveMenus, LazyMenuByHandle, MenuPreviewByKey, MenuOpenOnClickByKey
 
     MenuShowing := true
@@ -1291,19 +1278,14 @@ ShowFolderMenu(folderPath, iconRect := false, page := 1, showX := "", showY := "
     LazyMenuByHandle := Map()
     MenuPreviewByKey := Map()
     MenuOpenOnClickByKey := Map()
-    rootMenu := CreateFolderMenu(folderPath, 1, true, page)
+    rootMenu := CreateFolderMenu(folderPath, 1, true)
 
     try {
-        if (showX = "" || showY = "") {
-            MouseGetPos &mouseX, &mouseY
-            if (iconRect) {
-                menuPoint := MakeRootMenuPointAwayFromIcon(iconRect, mouseX, mouseY)
-                mouseX := menuPoint.X
-                mouseY := menuPoint.Y
-            }
-        } else {
-            mouseX := showX
-            mouseY := showY
+        MouseGetPos &mouseX, &mouseY
+        if (iconRect) {
+            menuPoint := MakeRootMenuPointAwayFromIcon(iconRect, mouseX, mouseY)
+            mouseX := menuPoint.X
+            mouseY := menuPoint.Y
         }
 
         WriteWatcherState(folderPath, iconRect)
