@@ -15,6 +15,7 @@ global MAX_DEPTH := 5 ; 子文件夹级联菜单的最大递归层数
 global MENU_ICON_SIZE := 16 ; 菜单项图标大小，单位像素
 global MENU_MOUSE_SUPPRESS_MS := 500 ; 菜单文件夹点击被处理后吞掉鼠标抬起的时间
 global MENU_OPEN_CLICK_DEBOUNCE_MS := 300 ; 防止一次点击重复触发打开文件夹
+global MENU_FOLDER_OPEN_DELAY_MS := 1 ; 菜单关闭后尽快执行文件夹打开动作
 global OPEN_PATH_DEBOUNCE_MS := 700 ; 防止同一路径短时间内被多个回调重复打开
 global DESKTOP_HIT_CACHE_MS := 180 ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
 global DESKTOP_RESOLVE_CACHE_TTL_MS := 3000 ; 桌面图标名解析结果缓存多久，减少重复检查快捷方式和文件夹
@@ -35,8 +36,6 @@ global ICON_PATH_CACHE_LIMIT := 128 ; exe/lnk/ico/url 这类按路径取图标�
 global MENU_ENTRY_CACHE_TTL_MS := 30000 ; 文件夹菜单内容缓存的安全刷新间隔
 global MENU_ENTRY_CACHE_LIMIT := 96 ; 文件夹菜单内容缓存上限
 global SHFILEINFO_EXTRA_BYTES := 688 ; SHFILEINFOW 里固定字符数组部分的字节数
-global FOLDER_ACTIVATE_RETRY_MS := 120 ; 打开文件夹后重试激活资源管理器窗口的间隔
-global FOLDER_ACTIVATE_TIMEOUT_MS := 2500 ; 打开文件夹后查找目标窗口的最长时间
 global FILE_ACTIVATE_DELAY_MS := 300 ; 打开普通文件后延迟激活窗口的时间
 global EXPLORER_RESTART_DELAY_MS := 1200 ; 切换 Explorer 设置后等待重启的时间
 global SINGLE_INSTANCE_CLOSE_WAIT_MS := 250 ; 启动时等待旧主进程退出的时间
@@ -708,7 +707,7 @@ GetFolderPathFromCurrentMenuClick() {
 }
 
 QueueMenuFolderOpen(path) {
-    global PendingMenuOpenClickPath, PendingMenuOpenClickTick
+    global PendingMenuOpenClickPath, PendingMenuOpenClickTick, MENU_FOLDER_OPEN_DELAY_MS
 
     if (!path)
         return false
@@ -720,8 +719,9 @@ QueueMenuFolderOpen(path) {
 
     PendingMenuOpenClickPath := path
     PendingMenuOpenClickTick := A_TickCount
+    PrepareShellForegroundOpen()
     DismissActiveMenu()
-    SetTimer HandleMenuFolderOpenMessage, -10
+    SetTimer HandleMenuFolderOpenMessage, -MENU_FOLDER_OPEN_DELAY_MS
 
     return true
 }
@@ -1812,16 +1812,39 @@ OpenPath(path) {
         return
 
     try {
-        openStartedAt := A_TickCount
         if (DirExist(path)) {
-            DllCall("User32\AllowSetForegroundWindow", "Int", -1, "Int")
-            Run "explorer.exe " QuoteCommandArg(GetExplorerFolderOpenTarget(path))
-            SetTimer(() => ActivateWindowByPath(path, openStartedAt), -FOLDER_ACTIVATE_RETRY_MS)
+            OpenFolderPath(path)
         } else {
             Run path
-            SetTimer(() => ActivateWindowByPath(path, openStartedAt), -FILE_ACTIVATE_DELAY_MS)
+            SetTimer(() => ActivateWindowByPath(path), -FILE_ACTIVATE_DELAY_MS)
         }
     }
+}
+
+OpenFolderPath(path) {
+    PrepareShellForegroundOpen()
+    return ShellExecuteOpen(path)
+}
+
+PrepareShellForegroundOpen() {
+    DllCall("User32\AllowSetForegroundWindow", "Int", -1, "Int")
+}
+
+ShellExecuteOpen(target) {
+    static SW_SHOWNORMAL := 1
+
+    if (!target)
+        return false
+
+    result := DllCall("Shell32\ShellExecuteW",
+        "Ptr", 0,
+        "Str", "open",
+        "Str", target,
+        "Ptr", 0,
+        "Ptr", 0,
+        "Int", SW_SHOWNORMAL,
+        "Ptr")
+    return result > 32
 }
 
 ShouldSuppressDuplicateOpen(path) {
@@ -1842,111 +1865,17 @@ ShouldSuppressDuplicateOpen(path) {
     return false
 }
 
-GetExplorerFolderOpenTarget(path) {
-    desktopShellPath := TryMakeDesktopShellPath(path)
-    return desktopShellPath ? desktopShellPath : path
-}
-
-TryMakeDesktopShellPath(path) {
-    normalizedPath := NormalizePathForCompare(path)
-    if (!normalizedPath)
-        return ""
-
-    pathWithSlashes := TrimTrailingPathSlash(path)
-    for desktopDir in GetDesktopDirs() {
-        normalizedDesktop := NormalizePathForCompare(desktopDir)
-        if (!normalizedDesktop)
-            continue
-
-        shellRoot := GetDesktopShellRoot(desktopDir)
-        if (!shellRoot)
-            continue
-
-        if (normalizedPath = normalizedDesktop)
-            return shellRoot
-
-        desktopPrefix := normalizedDesktop "\"
-        if (SubStr(normalizedPath, 1, StrLen(desktopPrefix)) = desktopPrefix) {
-            desktopWithSlashes := TrimTrailingPathSlash(desktopDir)
-            relativePath := SubStr(pathWithSlashes, StrLen(desktopWithSlashes) + 2)
-            return relativePath ? shellRoot "\" relativePath : shellRoot
-        }
-    }
-
-    return ""
-}
-
-GetDesktopShellRoot(desktopDir) {
-    if (A_Desktop && NormalizePathForCompare(desktopDir) = NormalizePathForCompare(A_Desktop))
-        return "shell:Desktop"
-    if (A_DesktopCommon && NormalizePathForCompare(desktopDir) = NormalizePathForCompare(A_DesktopCommon))
-        return "shell:Common Desktop"
-
-    return ""
-}
-
-TrimTrailingPathSlash(path) {
-    normalized := StrReplace(path, "/", "\")
-    while (StrLen(normalized) > 3 && SubStr(normalized, StrLen(normalized), 1) = "\")
-        normalized := SubStr(normalized, 1, StrLen(normalized) - 1)
-
-    return normalized
-}
-
-ActivateWindowByPath(path, startedAt := 0) {
-    if (!startedAt)
-        startedAt := A_TickCount
-
+ActivateWindowByPath(path) {
     try {
-        if (DirExist(path)) {
-            if (ActivateFolderWindow(path))
-                return true
-
-            if (A_TickCount - startedAt < FOLDER_ACTIVATE_TIMEOUT_MS) {
-                SetTimer(() => ActivateWindowByPath(path, startedAt), -FOLDER_ACTIVATE_RETRY_MS)
-                return false
-            }
-
-            return ActivateAnyExplorerWindow()
-        } else {
-            fileName := ""
-            SplitPath path, &fileName
-            if (fileName) {
-                if (hwnd := WinExist(fileName))
-                    return ActivateWindowHwnd(hwnd)
-            }
+        fileName := ""
+        SplitPath path, &fileName
+        if (fileName) {
+            if (hwnd := WinExist(fileName))
+                return ActivateWindowHwnd(hwnd)
         }
     }
 
     return false
-}
-
-ActivateFolderWindow(path) {
-    hwnd := GetExplorerWindowByPath(path)
-    return hwnd ? ActivateWindowHwnd(hwnd) : false
-}
-
-GetExplorerWindowByPath(path) {
-    targetPath := NormalizePathForCompare(path)
-    if (!targetPath)
-        return 0
-
-    try {
-        windows := ComObject("Shell.Application").Windows
-        for window in windows {
-            hwnd := 0
-            try hwnd := Integer(window.HWND)
-            if (!hwnd || !IsExplorerFolderWindow(hwnd))
-                continue
-
-            windowPath := ""
-            try windowPath := window.Document.Folder.Self.Path
-            if (NormalizePathForCompare(windowPath) = targetPath)
-                return hwnd
-        }
-    }
-
-    return 0
 }
 
 NormalizePathForCompare(path) {
@@ -1960,31 +1889,11 @@ NormalizePathForCompare(path) {
     return StrLower(normalized)
 }
 
-IsExplorerFolderWindow(hwnd) {
-    try {
-        className := WinGetClass("ahk_id " hwnd)
-        return className = "CabinetWClass" || className = "ExploreWClass"
-    }
-
-    return false
-}
-
-ActivateAnyExplorerWindow() {
-    for className in ["CabinetWClass", "ExploreWClass"] {
-        try {
-            for hwnd in WinGetList("ahk_class " className) {
-                if (ActivateWindowHwnd(hwnd))
-                    return true
-            }
-        }
-    }
-
-    return false
-}
-
 ActivateWindowHwnd(hwnd) {
     if (!hwnd || !WinExist("ahk_id " hwnd))
         return false
+    if (IsForegroundWindow(hwnd))
+        return true
 
     static SW_RESTORE := 9
     currentThread := DllCall("Kernel32\GetCurrentThreadId", "UInt")
@@ -2017,6 +1926,10 @@ ActivateWindowHwnd(hwnd) {
     }
 
     return WinWaitActive("ahk_id " hwnd, , 0.2) ? true : WinActive("ahk_id " hwnd)
+}
+
+IsForegroundWindow(hwnd) {
+    return hwnd && DllCall("User32\GetForegroundWindow", "Ptr") = hwnd
 }
 
 IsHiddenOrSystem(path) {
