@@ -15,9 +15,11 @@ global MAX_DEPTH := 5 ; 子文件夹级联菜单的最大递归层数
 global MENU_ICON_SIZE := 16 ; 菜单项图标大小，单位像素
 global MENU_MOUSE_SUPPRESS_MS := 500 ; 菜单文件夹点击被处理后吞掉鼠标抬起的时间
 global MENU_OPEN_CLICK_DEBOUNCE_MS := 300 ; 防止一次点击重复触发打开文件夹
+global OPEN_PATH_DEBOUNCE_MS := 700 ; 防止同一路径短时间内被多个回调重复打开
 global DESKTOP_HIT_CACHE_MS := 180 ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
 global DESKTOP_RESOLVE_CACHE_TTL_MS := 3000 ; 桌面图标名解析结果缓存多久，减少重复检查快捷方式和文件夹
 global DESKTOP_RESOLVE_CACHE_LIMIT := 256 ; 桌面图标解析缓存上限
+global DESKTOP_SCOPE_SIGNATURE_CACHE_MS := 500 ; 桌面目录签名的短缓存，减少轮询期间重复读取目录属性
 global WATCHER_CLOSE_REPEAT_MS := 300 ; watcher 重复发送 Esc 的最短间隔
 global WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS := 650 ; watcher 已关闭菜单后延后重做桌面命中检测
 global DESKTOP_REMOTE_BUFFER_BYTES := 4096 ; 桌面 ListView 跨进程消息复用的远程缓冲区大小
@@ -82,6 +84,8 @@ global MenuMouseHookCallback := 0
 global MenuMouseSuppressClickUntil := 0
 global PendingMenuOpenClickPath := ""
 global PendingMenuOpenClickTick := 0
+global LastOpenPathKey := ""
+global LastOpenPathTick := 0
 global MainMutexHandle := 0
 global QuickLookExePath := ""
 global STARTUP_SHORTCUT_NAME := "Hover Folder Expander.lnk"
@@ -1188,10 +1192,27 @@ GetDesktopResolveCacheKey(itemName) {
 }
 
 GetDesktopResolveScopeSignature() {
+    global DESKTOP_SCOPE_SIGNATURE_CACHE_MS
+    static cachedSignature := ""
+    static cachedTick := 0
+    static cachedDesktop := ""
+    static cachedCommon := ""
+
+    if (cachedTick
+        && A_TickCount - cachedTick <= DESKTOP_SCOPE_SIGNATURE_CACHE_MS
+        && cachedDesktop = A_Desktop
+        && cachedCommon = A_DesktopCommon) {
+        return cachedSignature
+    }
+
     signature := ""
     for desktopDir in GetDesktopDirs() {
         signature .= "|" NormalizePathForCompare(desktopDir) ":" GetFileSignature(desktopDir)
     }
+    cachedSignature := signature
+    cachedTick := A_TickCount
+    cachedDesktop := A_Desktop
+    cachedCommon := A_DesktopCommon
     return signature
 }
 
@@ -1272,15 +1293,18 @@ GetShortcutTarget(linkPath) {
 ShowFolderMenu(folderPath, iconRect := false) {
     global MenuShowing, ActiveMenus, LazyMenuByHandle, MenuPreviewByKey, MenuOpenOnClickByKey
 
+    if (MenuShowing || !folderPath || !DirExist(folderPath))
+        return
+
     MenuShowing := true
     ResetMenuSelectionState()
     ActiveMenus := []
     LazyMenuByHandle := Map()
     MenuPreviewByKey := Map()
     MenuOpenOnClickByKey := Map()
-    rootMenu := CreateFolderMenu(folderPath, 1, true)
 
     try {
+        rootMenu := CreateFolderMenu(folderPath, 1, true)
         MouseGetPos &mouseX, &mouseY
         if (iconRect) {
             menuPoint := MakeRootMenuPointAwayFromIcon(iconRect, mouseX, mouseY)
@@ -1784,6 +1808,9 @@ OpenPathCallback(path) {
 }
 
 OpenPath(path) {
+    if (ShouldSuppressDuplicateOpen(path))
+        return
+
     try {
         openStartedAt := A_TickCount
         if (DirExist(path)) {
@@ -1795,6 +1822,24 @@ OpenPath(path) {
             SetTimer(() => ActivateWindowByPath(path, openStartedAt), -FILE_ACTIVATE_DELAY_MS)
         }
     }
+}
+
+ShouldSuppressDuplicateOpen(path) {
+    global LastOpenPathKey, LastOpenPathTick, OPEN_PATH_DEBOUNCE_MS
+
+    if (!path)
+        return true
+
+    pathKey := NormalizePathForCompare(path)
+    if (!pathKey)
+        pathKey := path
+
+    if (pathKey = LastOpenPathKey && A_TickCount - LastOpenPathTick < OPEN_PATH_DEBOUNCE_MS)
+        return true
+
+    LastOpenPathKey := pathKey
+    LastOpenPathTick := A_TickCount
+    return false
 }
 
 GetExplorerFolderOpenTarget(path) {
