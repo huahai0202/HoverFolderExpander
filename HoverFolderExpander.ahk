@@ -15,7 +15,6 @@ global MAX_DEPTH := 5 ; 子文件夹级联菜单的最大递归层数
 global MENU_ICON_SIZE := 16 ; 菜单项图标大小，单位像素
 global MENU_MOUSE_SUPPRESS_MS := 500 ; 菜单文件夹点击被处理后吞掉鼠标抬起的时间
 global MENU_OPEN_CLICK_DEBOUNCE_MS := 300 ; 防止一次点击重复触发打开文件夹
-global MENU_FOLDER_OPEN_DELAY_MS := 1 ; 菜单关闭后尽快执行文件夹打开动作
 global OPEN_PATH_DEBOUNCE_MS := 700 ; 防止同一路径短时间内被多个回调重复打开
 global DESKTOP_HIT_CACHE_MS := 180 ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
 global DESKTOP_RESOLVE_CACHE_TTL_MS := 3000 ; 桌面图标名解析结果缓存多久，减少重复检查快捷方式和文件夹
@@ -36,7 +35,6 @@ global ICON_PATH_CACHE_LIMIT := 128 ; exe/lnk/ico/url 这类按路径取图标�
 global MENU_ENTRY_CACHE_TTL_MS := 30000 ; 文件夹菜单内容缓存的安全刷新间隔
 global MENU_ENTRY_CACHE_LIMIT := 96 ; 文件夹菜单内容缓存上限
 global SHFILEINFO_EXTRA_BYTES := 688 ; SHFILEINFOW 里固定字符数组部分的字节数
-global FILE_ACTIVATE_DELAY_MS := 300 ; 打开普通文件后延迟激活窗口的时间
 global EXPLORER_RESTART_DELAY_MS := 1200 ; 切换 Explorer 设置后等待重启的时间
 global SINGLE_INSTANCE_CLOSE_WAIT_MS := 250 ; 启动时等待旧主进程退出的时间
 global SINGLE_INSTANCE_RETRY_MS := 100 ; 旧主进程释放互斥量后的重试间隔
@@ -707,7 +705,7 @@ GetFolderPathFromCurrentMenuClick() {
 }
 
 QueueMenuFolderOpen(path) {
-    global PendingMenuOpenClickPath, PendingMenuOpenClickTick, MENU_FOLDER_OPEN_DELAY_MS
+    global PendingMenuOpenClickPath, PendingMenuOpenClickTick
 
     if (!path)
         return false
@@ -721,21 +719,9 @@ QueueMenuFolderOpen(path) {
     PendingMenuOpenClickTick := A_TickCount
     PrepareShellForegroundOpen()
     DismissActiveMenu()
-    SetTimer HandleMenuFolderOpenMessage, -MENU_FOLDER_OPEN_DELAY_MS
+    OpenPath(path)
 
     return true
-}
-
-HandleMenuFolderOpenMessage(wParam := 0, lParam := 0, msg := 0, hwnd := 0) {
-    global PendingMenuOpenClickPath
-
-    path := PendingMenuOpenClickPath
-    PendingMenuOpenClickPath := ""
-    if (!path || !DirExist(path))
-        return
-
-    DismissActiveMenu()
-    OpenPath(path)
 }
 
 DismissActiveMenu() {
@@ -1812,18 +1798,9 @@ OpenPath(path) {
         return
 
     try {
-        if (DirExist(path)) {
-            OpenFolderPath(path)
-        } else {
-            Run path
-            SetTimer(() => ActivateWindowByPath(path), -FILE_ACTIVATE_DELAY_MS)
-        }
+        PrepareShellForegroundOpen()
+        ShellExecuteOpen(path)
     }
-}
-
-OpenFolderPath(path) {
-    PrepareShellForegroundOpen()
-    return ShellExecuteOpen(path)
 }
 
 PrepareShellForegroundOpen() {
@@ -1865,19 +1842,6 @@ ShouldSuppressDuplicateOpen(path) {
     return false
 }
 
-ActivateWindowByPath(path) {
-    try {
-        fileName := ""
-        SplitPath path, &fileName
-        if (fileName) {
-            if (hwnd := WinExist(fileName))
-                return ActivateWindowHwnd(hwnd)
-        }
-    }
-
-    return false
-}
-
 NormalizePathForCompare(path) {
     if (!path)
         return ""
@@ -1887,49 +1851,6 @@ NormalizePathForCompare(path) {
         normalized := SubStr(normalized, 1, StrLen(normalized) - 1)
 
     return StrLower(normalized)
-}
-
-ActivateWindowHwnd(hwnd) {
-    if (!hwnd || !WinExist("ahk_id " hwnd))
-        return false
-    if (IsForegroundWindow(hwnd))
-        return true
-
-    static SW_RESTORE := 9
-    currentThread := DllCall("Kernel32\GetCurrentThreadId", "UInt")
-    foregroundHwnd := DllCall("User32\GetForegroundWindow", "Ptr")
-    foregroundThread := foregroundHwnd ? DllCall("User32\GetWindowThreadProcessId", "Ptr", foregroundHwnd, "Ptr", 0, "UInt") : 0
-    targetThread := DllCall("User32\GetWindowThreadProcessId", "Ptr", hwnd, "Ptr", 0, "UInt")
-    attachedForeground := false
-    attachedTarget := false
-
-    if (foregroundThread && foregroundThread != currentThread)
-        attachedForeground := DllCall("User32\AttachThreadInput", "UInt", currentThread, "UInt", foregroundThread, "Int", true, "Int")
-    if (targetThread && targetThread != currentThread)
-        attachedTarget := DllCall("User32\AttachThreadInput", "UInt", currentThread, "UInt", targetThread, "Int", true, "Int")
-
-    try {
-        try WinShow "ahk_id " hwnd
-        try WinRestore "ahk_id " hwnd
-        DllCall("User32\ShowWindow", "Ptr", hwnd, "Int", SW_RESTORE, "Int")
-        DllCall("User32\BringWindowToTop", "Ptr", hwnd, "Int")
-        DllCall("User32\SetForegroundWindow", "Ptr", hwnd, "Int")
-        DllCall("User32\SetActiveWindow", "Ptr", hwnd, "Ptr")
-        DllCall("User32\SwitchToThisWindow", "Ptr", hwnd, "Int", true)
-        try WinMoveTop "ahk_id " hwnd
-        try WinActivate "ahk_id " hwnd
-    } finally {
-        if (attachedTarget)
-            DllCall("User32\AttachThreadInput", "UInt", currentThread, "UInt", targetThread, "Int", false, "Int")
-        if (attachedForeground)
-            DllCall("User32\AttachThreadInput", "UInt", currentThread, "UInt", foregroundThread, "Int", false, "Int")
-    }
-
-    return WinWaitActive("ahk_id " hwnd, , 0.2) ? true : WinActive("ahk_id " hwnd)
-}
-
-IsForegroundWindow(hwnd) {
-    return hwnd && DllCall("User32\GetForegroundWindow", "Ptr") = hwnd
 }
 
 IsHiddenOrSystem(path) {
