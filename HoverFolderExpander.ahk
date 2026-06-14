@@ -6,6 +6,8 @@ CoordMode "Mouse", "Screen"
 CoordMode "Menu", "Screen"
 SetWorkingDir A_ScriptDir
 
+; 只保留少量 super-global 上下文对象，避免函数签名和函数体里散落大量 global 声明。
+; 可调参数、版本号和固定路径集中在这里。
 global HFE_CFG := {
     POLL_MS: 100, ; 鼠标位置轮询间隔，单位毫秒
     HOVER_MS: 220, ; 鼠标停在同一个桌面文件夹上多久后展开菜单，单位毫秒（已修复回收站触发问题）
@@ -56,6 +58,7 @@ global HFE_CFG := {
     EXPLORER_ADVANCED_REG: "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
 }
 
+; 把 Windows API 常量集中放置，避免 DllCall 调用点重复声明魔法数字。
 global HFE_WIN := {
     PROCESS_VM_OPERATION: 0x0008,
     PROCESS_VM_READ: 0x0010,
@@ -71,6 +74,7 @@ global HFE_WIN := {
     FILE_ATTRIBUTE_NORMAL: 0x00000080
 }
 
+; 主进程运行态：悬停识别、单实例互斥量、外部预览工具和打开去重状态。
 global HFE_STATE := {
     Enabled: true,
     LastCandidateKey: "",
@@ -84,6 +88,7 @@ global HFE_STATE := {
     LastOpenPathTick: 0
 }
 
+; 菜单生命周期状态，以及 hMenu+位置/ID 到真实路径的索引。
 global HFE_MENU := {
     MenuShowing: false,
     ActiveMenus: [],
@@ -100,6 +105,7 @@ global HFE_MENU := {
     PendingMenuOpenClickTick: 0
 }
 
+; 守护进程（watcher）状态，用来判断何时关闭我们创建的级联菜单。
 global HFE_WATCHER := {
     WatcherMainPid: 0,
     WatcherStateFile: "",
@@ -108,6 +114,7 @@ global HFE_WATCHER := {
     WatcherNextHitTestTick: 0
 }
 
+; 桌面 ListView 跨进程读取缓存，复用 Explorer 进程句柄和远程缓冲区。
 global HFE_DESKTOP := {
     DesktopRemoteListHwnd: 0,
     DesktopRemotePid: 0,
@@ -116,6 +123,7 @@ global HFE_DESKTOP := {
     DesktopRemoteSize: 0
 }
 
+; 系统 Shell 图标句柄缓存，以及快捷方式真实图标的后台预热队列。
 global HFE_ICON := {
     IconHandleCache: Map(),
     IconPathCacheKeys: [],
@@ -124,6 +132,7 @@ global HFE_ICON := {
     ShortcutIconWarmupScheduled: false
 }
 
+; 菜单、快捷方式图标路径和桌面解析缓存，按需加载并延迟落盘。
 global HFE_CACHE := {
     ShortcutIconPathCache: Map(),
     ShortcutIconPathCacheKeys: [],
@@ -137,6 +146,7 @@ global HFE_CACHE := {
     DesktopResolveCacheKeys: []
 }
 
+; 默认关闭的轻量性能统计；开启后只聚合指标，避免热路径频繁写日志。
 global HFE_PERF := {
     PERF_ENABLED: IsEnvFlagEnabled("HFE_PROFILE"), ; 设置 HFE_PROFILE=1 时启用轻量性能统计
     PERF_FLUSH_DELAY_MS: 2500, ; 性能统计聚合写入间隔，避免频繁写日志
@@ -170,6 +180,7 @@ IsEnvFlagEnabled(name) {
     return value != "" && value != "0" && value != "false" && value != "off" && value != "no"
 }
 
+; 性能统计默认关闭；开启时返回计时起点，调用方无需在热路径反复判断开关。
 ProfileStart() {
     return HFE_PERF.PERF_ENABLED ? A_TickCount : 0
 }
@@ -339,7 +350,7 @@ WarmNextDesktopMenuCacheEntry(reset := false) {
         entries := CollectMenuEntries(folderPath)
         WarmMenuEntryIcons(entries)
     } catch {
-        ; Startup warmup is opportunistic; ignore folders that disappear or fail to enumerate.
+        ; 启动预热是机会性的：文件夹消失或无法枚举时直接跳过。
     }
 
     if (nextIndex <= warmupPaths.Length)
@@ -361,7 +372,7 @@ GetDesktopMenuWarmupPaths() {
                     return paths
             }
         } catch {
-            ; Desktop warmup is best-effort; inaccessible desktop folders can be skipped.
+            ; 桌面预热尽力而为：不可访问的桌面目录直接跳过。
         }
 
         try {
@@ -378,7 +389,7 @@ GetDesktopMenuWarmupPaths() {
                     return paths
             }
         } catch {
-            ; Shortcut warmup is best-effort; broken or inaccessible shortcuts can be skipped.
+            ; 快捷方式预热尽力而为：失效或不可访问的快捷方式直接跳过。
         }
     }
 
@@ -529,6 +540,7 @@ CleanupWatcher(*) {
     FlushPerformanceProfile()
 }
 
+; 守护进程（watcher）独立轮询系统菜单和鼠标位置，必要时发送 Esc 关闭级联菜单。
 WatchNativeMenuTarget() {
 
     if (HFE_WATCHER.WatcherMainPid && !ProcessExist(HFE_WATCHER.WatcherMainPid))
@@ -635,6 +647,7 @@ MakeRootMenuPointAwayFromIcon(iconRect, fallbackX, fallbackY) {
     return { X: menuX, Y: menuY }
 }
 
+; 主进程通过临时状态文件把当前菜单根路径和图标矩形传给 watcher。
 WriteWatcherState(folderPath, rect := false) {
 
     rectLine := ""
@@ -768,8 +781,8 @@ SetupWatcherPointerActionHooks() {
 WatcherRecordPointerAction(*) {
     state := ReadWatcherState()
     if (state && state.Rect && MouseInsideRect(state.Rect, 8)) {
-        ; The hook is pass-through (~LButton), so let Explorer handle the real double-click.
-        ; We only dismiss our menu; opening here would duplicate Explorer's native open.
+        ; 鼠标钩子是透传的（~LButton），真实双击仍交给 Explorer 处理。
+        ; 这里只关闭我们自己的菜单，避免重复打开文件夹。
         Send "{Esc}"
     }
 }
@@ -1047,6 +1060,7 @@ ResetMenuSelectionState() {
     HFE_MENU.CurrentMenuPosition := -1
 }
 
+; 桌面命中检测会跨进程访问 Explorer ListView，鼠标仍在同一图标内时优先复用结果。
 GetDesktopFolderUnderMouse() {
     static lastListHwnd := 0
     static lastMouseX := ""
@@ -1239,6 +1253,7 @@ DesktopListViewGetItemRect(listHwnd, itemIndex) {
     }
 }
 
+; 读取桌面图标名需要在 Explorer 进程内准备 LVITEMW 结构，再读回文本缓冲区。
 GetDesktopItemName(listHwnd, itemIndex) {
     static LVM_GETITEMTEXTW := 0x1073
     static LVIF_TEXT := 0x0001
@@ -1302,6 +1317,7 @@ SendListViewStructMessage(listHwnd, msg, wParam, localBuffer, &result) {
     return true
 }
 
+; 远程缓冲区按 ListView 句柄和进程复用，减少频繁 VirtualAllocEx/CloseHandle。
 GetDesktopListViewRemoteContext(listHwnd, requiredSize) {
 
     pid := 0
@@ -1493,6 +1509,7 @@ GetShortcutTarget(linkPath) {
     }
 }
 
+; 调用 Menu.Show 会阻塞到菜单关闭；menu.create 和 menu.visible 分开统计，避免误判构建耗时。
 ShowFolderMenu(folderPath, iconRect := false) {
 
     if (HFE_MENU.MenuShowing || !folderPath || !DirExist(folderPath))
@@ -1523,7 +1540,7 @@ ShowFolderMenu(folderPath, iconRect := false) {
         visibleTick := ProfileStart()
         rootMenu.Show(mouseX, mouseY)
     } catch {
-        ; Explorer/menu state may change while building; finally performs all cleanup.
+        ; Explorer 的菜单状态可能在构建期间变化；finally 会统一清理。
     } finally {
         CleanupMenuMouseHook()
         HFE_MENU.ActiveMenus := []
@@ -1541,6 +1558,7 @@ ShowFolderMenu(folderPath, iconRect := false) {
     }
 }
 
+; 根菜单立即填充，子菜单先放占位项，展开时再按需读取目录。
 CreateFolderMenu(folderPath, depth, populateNow := false, page := 1) {
 
     folderMenu := Menu()
@@ -1645,6 +1663,7 @@ AddPathMenuItem(folderMenu, label, action, itemPath, isFolder, openOnClick := fa
     SetMenuItemShellIcon(folderMenu, label, itemPath, isFolder)
 }
 
+; 菜单回调拿不到业务路径，按 hMenu+位置/ID 建索引供预览、点击打开和共享回调复用。
 RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick := false) {
 
     hMenu := folderMenu.Handle
@@ -1763,6 +1782,7 @@ GetMenuPositionByItemId(hMenu, itemId) {
     return -1
 }
 
+; 一次扫描同时生成菜单条目和内容签名，避免冷路径重复枚举目录。
 CollectMenuEntries(folderPath) {
 
     profileTick := ProfileStart()
@@ -1791,6 +1811,7 @@ BuildMenuEntrySignature(baseSignature, contentSignature) {
     return "v2:" baseSignature ":" contentSignature
 }
 
+; 用轻量哈希表达目录内容变化；缓存命中仍以完整签名一致为准。
 UpdateMenuEntrySignatureHash(hash, kind, name) {
     hash := hash ^ Ord(kind)
     hash := (hash * 16777619) & 0xFFFFFFFF
@@ -1808,6 +1829,7 @@ FormatMenuEntryContentSignature(folderCount, fileCount, hash) {
     return "d" folderCount ":f" fileCount ":h" Format("{:08X}", hash)
 }
 
+; 扫描结果保持文件夹和文件分组，菜单分页时可以直接按顺序取用。
 ReadMenuEntriesWithSignature(folderPath) {
     profileTick := ProfileStart()
     folders := []
@@ -1995,7 +2017,7 @@ WriteAtomicCacheFile(cacheFile, content, encoding := "UTF-8-RAW") {
         FileMove tempFile, cacheFile, 1
         return true
     } catch {
-        ; Atomic write failed; remove the partial temp file and keep the dirty flag set.
+        ; 原子写失败时删除临时文件，并保留 dirty 标记等待下次重试。
         try FileDelete tempFile
         return false
     }
@@ -2080,7 +2102,7 @@ SetMenuItemShellIcon(folderMenu, itemName, itemPath, isFolder) {
     try {
         folderMenu.SetIcon(itemName, "HICON:*" hIcon, , HFE_CFG.MENU_ICON_SIZE)
     } catch {
-        ; Icons are cosmetic; keep the menu item usable when SetIcon fails.
+        ; 图标只是装饰，设置失败时仍保留可点击菜单项。
     }
 }
 
@@ -2440,6 +2462,7 @@ OpenRegisteredMenuPath(itemName := "", itemPos := 0, menuObj := 0) {
     OpenPath(path)
 }
 
+; 共享打开回调先用 AHK 菜单回调参数反查路径，失败时退回当前选中项。
 GetRegisteredMenuPathFromCallback(itemPos, menuObj) {
 
     if (menuObj && itemPos) {
@@ -2518,6 +2541,7 @@ ShouldSuppressDuplicateOpen(path) {
     return false
 }
 
+; 比较用的轻量标准化，不解析真实路径，避免热路径触发额外文件系统访问。
 NormalizePathForCompare(path) {
     if (!path)
         return ""
@@ -2619,7 +2643,7 @@ TrayText(key) {
 
     switch key {
         case "enabled":
-            return chinese ? "启用" : "HFE_STATE.Enabled"
+            return chinese ? "启用" : "Enabled"
         case "startup":
             return chinese ? "开机自启" : "Start with Windows"
         case "infotips":
