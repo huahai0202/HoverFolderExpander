@@ -16,7 +16,7 @@ global MENU_ICON_SIZE := 16 ; 菜单项图标大小，单位像素
 global MENU_MOUSE_SUPPRESS_MS := 500 ; 菜单文件夹点击被处理后吞掉鼠标抬起的时间
 global MENU_OPEN_CLICK_DEBOUNCE_MS := 300 ; 防止一次点击重复触发打开文件夹
 global OPEN_PATH_DEBOUNCE_MS := 700 ; 防止同一路径短时间内被多个回调重复打开
-global DESKTOP_HIT_CACHE_MS := 180 ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
+global DESKTOP_HIT_CACHE_MS := 280 ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
 global DESKTOP_RESOLVE_CACHE_TTL_MS := 3000 ; 桌面图标名解析结果缓存多久，减少重复检查快捷方式和文件夹
 global DESKTOP_RESOLVE_CACHE_LIMIT := 256 ; 桌面图标解析缓存上限
 global DESKTOP_SCOPE_SIGNATURE_CACHE_MS := 500 ; 桌面目录签名的短缓存，减少轮询期间重复读取目录属性
@@ -31,6 +31,11 @@ global PROCESS_QUERY_LIMITED_INFORMATION := 0x1000
 global MEM_COMMIT_RESERVE := 0x3000
 global MEM_RELEASE := 0x8000
 global PAGE_READWRITE := 0x04
+global SHGFI_ICON := 0x000000100
+global SHGFI_SMALLICON := 0x000000001
+global SHGFI_USEFILEATTRIBUTES := 0x000000010
+global FILE_ATTRIBUTE_DIRECTORY := 0x00000010
+global FILE_ATTRIBUTE_NORMAL := 0x00000080
 global ICON_PATH_CACHE_LIMIT := 256 ; exe/lnk/ico/url 这类按路径取图标的缓存上限
 global MENU_SHORTCUT_ICON_WARMUP_STEP_MS := 10 ; 菜单关闭后快速后台缓存快捷方式/url 真实图标
 global MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS := 120 ; 菜单显示时放慢检查，避免打扰菜单交互
@@ -51,7 +56,13 @@ global SINGLE_INSTANCE_CLOSE_WAIT_MS := 250 ; 启动时等待旧主进程退出�
 global SINGLE_INSTANCE_RETRY_MS := 100 ; 旧主进程释放互斥量后的重试间隔
 global SINGLE_INSTANCE_RETRY_COUNT := 10 ; 等待旧主进程释放互斥量的重试次数
 global STARTUP_WARMUP_DELAY_MS := 1000 ; 启动后延迟预热桌面读取和常用 Shell 图标缓存
-global STARTUP_ICON_WARMUP_STEP_MS := 25 ; 分段预热图标，避免一次性阻塞主循环
+global STARTUP_ICON_WARMUP_STEP_MS := 75 ; 分段预热图标，降低启动阶段 Shell 图标 API 的瞬时压力
+global PERF_ENABLED := IsEnvFlagEnabled("HFE_PROFILE") ; 设置 HFE_PROFILE=1 时启用轻量性能统计
+global PERF_FLUSH_DELAY_MS := 2500 ; 性能统计聚合写入间隔，避免频繁写日志
+global PERF_SLOW_CALL_MS := 16 ; 超过一帧预算的调用计入 slow
+global PERF_LOG_FILE := A_Temp "\HoverFolderExpander.perf.log"
+global PATH_SPECIFIC_ICON_EXTS := Map(".exe", true, ".lnk", true, ".ico", true, ".url", true)
+global SHORTCUT_ICON_EXTS := Map(".lnk", true, ".url", true)
 global MAIN_MUTEX_NAME := "Local\HoverFolderExpander.Main" ; 主进程命名互斥量，替代 WMI 扫描
 global WATCHER_ARG := "--watcher" ; 启动守护进程时使用的命令行标记
 global PID_FILE := A_Temp "\HoverFolderExpander.main.pid" ; 主进程 PID 临时文件，用于避免重复运行
@@ -105,6 +116,8 @@ global LastOpenPathKey := ""
 global LastOpenPathTick := 0
 global MainMutexHandle := 0
 global QuickLookExePath := ""
+global PerfStats := Map()
+global PerfFlushScheduled := false
 global STARTUP_SHORTCUT_NAME := "Hover Folder Expander.lnk"
 global EXPLORER_ADVANCED_REG := "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
 
@@ -126,6 +139,79 @@ IsWatcherMode() {
 
 IsValidateMode() {
     return A_Args.Length >= 1 && A_Args[1] = "--validate"
+}
+
+IsEnvFlagEnabled(name) {
+    value := StrLower(Trim(EnvGet(name)))
+    return value != "" && value != "0" && value != "false" && value != "off" && value != "no"
+}
+
+ProfileStart() {
+    global PERF_ENABLED
+    return PERF_ENABLED ? A_TickCount : 0
+}
+
+ProfileReturn(metric, startTick, result, detail := "") {
+    ProfileEnd(metric, startTick, detail)
+    return result
+}
+
+ProfileEnd(metric, startTick, detail := "") {
+    global PERF_ENABLED
+
+    if (!PERF_ENABLED || !startTick)
+        return
+
+    ProfileRecord(metric, A_TickCount - startTick, detail)
+}
+
+ProfileRecord(metric, elapsedMs, detail := "") {
+    global PerfStats, PerfFlushScheduled, PERF_FLUSH_DELAY_MS, PERF_SLOW_CALL_MS
+
+    if (!PerfStats.Has(metric))
+        PerfStats[metric] := { Count: 0, Total: 0, Max: 0, Slow: 0, MaxDetail: "" }
+
+    stat := PerfStats[metric]
+    stat.Count += 1
+    stat.Total += elapsedMs
+    if (elapsedMs > stat.Max) {
+        stat.Max := elapsedMs
+        stat.MaxDetail := detail
+    }
+    if (elapsedMs >= PERF_SLOW_CALL_MS)
+        stat.Slow += 1
+    PerfStats[metric] := stat
+
+    if (!PerfFlushScheduled) {
+        PerfFlushScheduled := true
+        SetTimer FlushPerformanceProfile, -PERF_FLUSH_DELAY_MS
+    }
+}
+
+FlushPerformanceProfile(*) {
+    global PERF_ENABLED, PERF_LOG_FILE, PerfStats, PerfFlushScheduled
+
+    PerfFlushScheduled := false
+    if (!PERF_ENABLED || PerfStats.Count = 0)
+        return
+
+    text := FormatTime(, "yyyy-MM-dd HH:mm:ss") "`n"
+    for metric, stat in PerfStats {
+        avg := stat.Count ? Round(stat.Total / stat.Count, 2) : 0
+        text .= metric
+            . "`tcount=" stat.Count
+            . "`ttotal_ms=" stat.Total
+            . "`tavg_ms=" avg
+            . "`tmax_ms=" stat.Max
+            . "`tslow=" stat.Slow
+        if (stat.MaxDetail)
+            text .= "`tmax_detail=" stat.MaxDetail
+        text .= "`n"
+    }
+    text .= "`n"
+    PerfStats := Map()
+
+    try FileAppend text, PERF_LOG_FILE, "UTF-8"
 }
 
 StartMain() {
@@ -238,6 +324,7 @@ WarmNextDesktopMenuCacheEntry(reset := false) {
         entries := CollectMenuEntries(folderPath)
         WarmMenuEntryIcons(entries)
     } catch {
+        ; Startup warmup is opportunistic; ignore folders that disappear or fail to enumerate.
     }
 
     if (nextIndex <= warmupPaths.Length)
@@ -260,6 +347,7 @@ GetDesktopMenuWarmupPaths() {
                     return paths
             }
         } catch {
+            ; Desktop warmup is best-effort; inaccessible desktop folders can be skipped.
         }
 
         try {
@@ -276,6 +364,7 @@ GetDesktopMenuWarmupPaths() {
                     return paths
             }
         } catch {
+            ; Shortcut warmup is best-effort; broken or inaccessible shortcuts can be skipped.
         }
     }
 
@@ -419,6 +508,7 @@ CleanupMain(*) {
     CleanupMenuMouseHook()
     CleanupDesktopListViewRemoteBuffer()
     DestroyIconHandleCache()
+    FlushPerformanceProfile()
     try FileDelete PID_FILE
     if (MainMutexHandle) {
         try DllCall("ReleaseMutex", "Ptr", MainMutexHandle, "Int")
@@ -429,6 +519,7 @@ CleanupMain(*) {
 
 CleanupWatcher(*) {
     CleanupDesktopListViewRemoteBuffer()
+    FlushPerformanceProfile()
 }
 
 WatchNativeMenuTarget() {
@@ -978,10 +1069,11 @@ GetDesktopFolderUnderMouse() {
     static lastTick := 0
     static lastResult := false
 
+    profileTick := ProfileStart()
     listHwnd := GetDesktopListViewHwnd()
     if (!listHwnd) {
         lastResult := false
-        return false
+        return ProfileReturn("desktop.hit", profileTick, false, "no_list")
     }
 
     MouseGetPos &mouseX, &mouseY, &windowHwnd, &controlHwnd, 2
@@ -993,7 +1085,7 @@ GetDesktopFolderUnderMouse() {
         && IsSameDesktopHit(mouseX, mouseY, lastMouseX, lastMouseY, lastResult))
 
     if (canUseCachedHit) {
-        return lastResult
+        return ProfileReturn("desktop.hit", profileTick, lastResult, "cache")
     }
 
     lastListHwnd := listHwnd
@@ -1005,13 +1097,13 @@ GetDesktopFolderUnderMouse() {
 
     if (!IsDesktopMouseContext(listHwnd, windowHwnd, controlHwnd)) {
         lastResult := false
-        return false
+        return ProfileReturn("desktop.hit", profileTick, false, "context")
     }
 
     itemIndex := DesktopListViewHitTest(listHwnd, mouseX, mouseY)
     if (itemIndex < 0) {
         lastResult := false
-        return false
+        return ProfileReturn("desktop.hit", profileTick, false, "miss")
     }
 
     itemName := GetDesktopItemName(listHwnd, itemIndex)
@@ -1020,20 +1112,20 @@ GetDesktopFolderUnderMouse() {
     trimmedName := Trim(itemName)
     if (!trimmedName) {
         lastResult := false
-        return false
+        return ProfileReturn("desktop.hit", profileTick, false, "empty_name")
     }
 
     resolved := ResolveDesktopFolder(trimmedName)
     if (!resolved) {
         lastResult := false
-        return false
+        return ProfileReturn("desktop.hit", profileTick, false, "not_folder")
     }
 
     resolved.Rect := DesktopListViewGetItemRect(listHwnd, itemIndex)
     if (!resolved.Rect)
         resolved.Rect := MakeFallbackIconRect(mouseX, mouseY)
     lastResult := resolved
-    return resolved
+    return ProfileReturn("desktop.hit", profileTick, resolved, "resolve")
 }
 
 IsSameDesktopHit(mouseX, mouseY, lastMouseX, lastMouseY, lastResult) {
@@ -1381,10 +1473,14 @@ CloneDesktopResolveResult(result) {
 TrimDesktopResolveCache() {
     global DESKTOP_RESOLVE_CACHE_LIMIT, DesktopResolveCache, DesktopResolveCacheKeys
 
-    while (DesktopResolveCacheKeys.Length > DESKTOP_RESOLVE_CACHE_LIMIT) {
-        cacheKey := DesktopResolveCacheKeys.RemoveAt(1)
-        if (DesktopResolveCache.Has(cacheKey))
-            DesktopResolveCache.Delete(cacheKey)
+    TrimCacheToLimit(DesktopResolveCacheKeys, DesktopResolveCache, DESKTOP_RESOLVE_CACHE_LIMIT)
+}
+
+TrimCacheToLimit(cacheKeys, cacheMap, limit) {
+    while (cacheKeys.Length > limit) {
+        cacheKey := cacheKeys.RemoveAt(1)
+        if (cacheMap.Has(cacheKey))
+            cacheMap.Delete(cacheKey)
     }
 }
 
@@ -1422,6 +1518,8 @@ ShowFolderMenu(folderPath, iconRect := false) {
     if (MenuShowing || !folderPath || !DirExist(folderPath))
         return
 
+    profileTick := ProfileStart()
+    visibleTick := 0
     MenuShowing := true
     ResetMenuSelectionState()
     ActiveMenus := []
@@ -1440,8 +1538,12 @@ ShowFolderMenu(folderPath, iconRect := false) {
 
         WriteWatcherState(folderPath, iconRect)
         SetupMenuMouseHook()
+        ProfileEnd("menu.create", profileTick, folderPath)
+        profileTick := 0
+        visibleTick := ProfileStart()
         rootMenu.Show(mouseX, mouseY)
     } catch {
+        ; Explorer/menu state may change while building; finally performs all cleanup.
     } finally {
         CleanupMenuMouseHook()
         ActiveMenus := []
@@ -1452,6 +1554,10 @@ ShowFolderMenu(folderPath, iconRect := false) {
         TrimPathIconCache()
         MenuShowing := false
         ClearWatcherState()
+        if (profileTick)
+            ProfileEnd("menu.create", profileTick, folderPath)
+        if (visibleTick)
+            ProfileEnd("menu.visible", visibleTick, folderPath)
     }
 }
 
@@ -1472,8 +1578,8 @@ CreateFolderMenu(folderPath, depth, populateNow := false, page := 1) {
 AddLazyMenuPlaceholder(folderMenu, folderPath, depth, page := 1) {
     global LazyMenuByHandle
 
-    loadingLabel := "Loading..."
-    folderMenu.Add(loadingLabel, (*) => 0)
+    loadingLabel := MenuText("loading")
+    folderMenu.Add(loadingLabel, NoOpCallback)
     folderMenu.Disable(loadingLabel)
     LazyMenuByHandle[folderMenu.Handle] := { Menu: folderMenu, Path: folderPath, Depth: depth, Page: page, Populated: false }
 }
@@ -1498,14 +1604,15 @@ HandleInitMenuPopup(wParam, lParam, msg, hwnd) {
 PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
     global MAX_DEPTH, MAX_ITEMS_PER_MENU
 
-    openLabel := "Open this folder"
-    AddPathMenuItem(folderMenu, openLabel, OpenPathCallback(folderPath), folderPath, true)
+    profileTick := ProfileStart()
+    openLabel := MenuText("openFolder")
+    AddPathMenuItem(folderMenu, openLabel, OpenRegisteredMenuPath, folderPath, true)
     folderMenu.Add()
 
     entries := CollectMenuEntries(folderPath)
     if (entries.ReadError) {
-        AddDisabledItem(folderMenu, "Unable to read this folder")
-        return folderMenu
+        AddDisabledItem(folderMenu, MenuText("readError"))
+        return ProfileReturn("menu.populate", profileTick, folderMenu, "read_error")
     }
 
     totalItems := entries.Folders.Length + entries.Files.Length
@@ -1515,9 +1622,9 @@ PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
     pageEnd := Min(totalItems, pageStart + MAX_ITEMS_PER_MENU - 1)
 
     if (totalPages > 1) {
-        AddDisabledItem(folderMenu, "Page " page " / " totalPages)
+        AddDisabledItem(folderMenu, MenuText("page", page, totalPages))
         if (page < totalPages)
-            AddPageNavigationItem(folderMenu, "&Next page", folderPath, depth, page + 1)
+            AddPageNavigationItem(folderMenu, MenuText("nextPage"), folderPath, depth, page + 1)
         folderMenu.Add()
     }
 
@@ -1534,18 +1641,19 @@ PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
                 submenu := CreateFolderMenu(entry.Path, depth + 1)
                 AddPathMenuItem(folderMenu, label, submenu, entry.Path, true, true)
             } else {
-                AddPathMenuItem(folderMenu, label, OpenPathCallback(entry.Path), entry.Path, true)
+                AddPathMenuItem(folderMenu, label, OpenRegisteredMenuPath, entry.Path, true)
             }
         } else {
-            AddPathMenuItem(folderMenu, label, OpenPathCallback(entry.Path), entry.Path, false)
+            AddPathMenuItem(folderMenu, label, OpenRegisteredMenuPath, entry.Path, false)
         }
 
         added := true
     }
 
     if (!added)
-        AddDisabledItem(folderMenu, "Empty")
+        AddDisabledItem(folderMenu, MenuText("empty"))
 
+    ProfileEnd("menu.populate", profileTick, "items=" totalItems)
     return
 }
 
@@ -1686,38 +1794,57 @@ GetMenuPositionByItemId(hMenu, itemId) {
 CollectMenuEntries(folderPath) {
     global MenuEntryCache
 
+    profileTick := ProfileStart()
     EnsureMenuEntryDiskCacheLoaded()
     cacheKey := GetMenuEntryCacheKey(folderPath)
-    signature := GetMenuEntrySignature(folderPath)
+    baseSignature := GetFileSignature(folderPath)
+    scanned := ReadMenuEntriesWithSignature(folderPath)
+    signature := BuildMenuEntrySignature(baseSignature, scanned.ContentSignature)
     if (signature && MenuEntryCache.Has(cacheKey)) {
         cached := MenuEntryCache[cacheKey]
         if (cached.Signature = signature)
-            return cached.Entries
+            return ProfileReturn("menu.collect", profileTick, cached.Entries, "hit")
     }
 
-    entries := ReadMenuEntries(folderPath)
+    entries := scanned.Entries
     if (signature && !entries.ReadError)
         RememberMenuEntries(cacheKey, signature, entries)
 
-    return entries
+    return ProfileReturn("menu.collect", profileTick, entries, entries.ReadError ? "read_error" : "miss")
 }
 
-GetMenuEntrySignature(folderPath) {
-    baseSignature := GetFileSignature(folderPath)
-    if (!baseSignature)
-        return ""
-
-    contentSignature := GetDirectoryEntryContentSignature(folderPath)
-    if (!contentSignature)
+BuildMenuEntrySignature(baseSignature, contentSignature) {
+    if (!baseSignature || !contentSignature)
         return ""
 
     return "v2:" baseSignature ":" contentSignature
 }
 
-GetDirectoryEntryContentSignature(folderPath) {
+UpdateMenuEntrySignatureHash(hash, kind, name) {
+    hash := hash ^ Ord(kind)
+    hash := (hash * 16777619) & 0xFFFFFFFF
+    hash := hash ^ 124
+    hash := (hash * 16777619) & 0xFFFFFFFF
+    Loop Parse name {
+        hash := hash ^ Ord(A_LoopField)
+        hash := (hash * 16777619) & 0xFFFFFFFF
+    }
+    hash := hash ^ 10
+    return (hash * 16777619) & 0xFFFFFFFF
+}
+
+FormatMenuEntryContentSignature(folderCount, fileCount, hash) {
+    return "d" folderCount ":f" fileCount ":h" Format("{:08X}", hash)
+}
+
+ReadMenuEntriesWithSignature(folderPath) {
+    profileTick := ProfileStart()
+    folders := []
+    files := []
     folderCount := 0
     fileCount := 0
     hash := 2166136261
+    readError := false
 
     try {
         Loop Files folderPath "\*", "D" {
@@ -1726,6 +1853,7 @@ GetDirectoryEntryContentSignature(folderPath) {
 
             folderCount += 1
             hash := UpdateMenuEntrySignatureHash(hash, "D", A_LoopFileName)
+            folders.Push({ Name: A_LoopFileName, Path: A_LoopFileFullPath })
         }
 
         Loop Files folderPath "\*", "F" {
@@ -1734,28 +1862,22 @@ GetDirectoryEntryContentSignature(folderPath) {
 
             fileCount += 1
             hash := UpdateMenuEntrySignatureHash(hash, "F", A_LoopFileName)
+            files.Push({ Name: A_LoopFileName, Path: A_LoopFileFullPath })
         }
     } catch {
-        return ""
+        readError := true
     }
 
-    return "d" folderCount ":f" fileCount ":h" Format("{:08X}", hash)
-}
-
-UpdateMenuEntrySignatureHash(hash, kind, name) {
-    return UpdateFnv1a32(hash, kind "|" name "`n")
-}
-
-UpdateFnv1a32(hash, text) {
-    Loop Parse text {
-        hash := hash ^ Ord(A_LoopField)
-        hash := Mod(hash * 16777619, 0x100000000)
-    }
-
-    return hash
+    SortEntriesByName(folders)
+    SortEntriesByName(files)
+    entries := { Folders: folders, Files: files, ReadError: readError }
+    contentSignature := readError ? "" : FormatMenuEntryContentSignature(folderCount, fileCount, hash)
+    ProfileEnd("menu.scan", profileTick, readError ? "read_error" : "items=" (folderCount + fileCount))
+    return { Entries: entries, ContentSignature: contentSignature }
 }
 
 ReadMenuEntries(folderPath) {
+    profileTick := ProfileStart()
     folders := []
     files := []
     readError := false
@@ -1778,7 +1900,7 @@ ReadMenuEntries(folderPath) {
 
     SortEntriesByName(folders)
     SortEntriesByName(files)
-    return { Folders: folders, Files: files, ReadError: readError }
+    return ProfileReturn("menu.read", profileTick, { Folders: folders, Files: files, ReadError: readError }, readError ? "read_error" : "")
 }
 
 GetMenuEntryCacheKey(folderPath) {
@@ -1807,11 +1929,7 @@ RememberMenuEntriesInMemory(cacheKey, signature, entries) {
 TrimMenuEntryCache() {
     global MENU_ENTRY_CACHE_LIMIT, MenuEntryCache, MenuEntryCacheKeys
 
-    while (MenuEntryCacheKeys.Length > MENU_ENTRY_CACHE_LIMIT) {
-        cacheKey := MenuEntryCacheKeys.RemoveAt(1)
-        if (MenuEntryCache.Has(cacheKey))
-            MenuEntryCache.Delete(cacheKey)
-    }
+    TrimCacheToLimit(MenuEntryCacheKeys, MenuEntryCache, MENU_ENTRY_CACHE_LIMIT)
 }
 
 EnsureMenuEntryDiskCacheLoaded() {
@@ -1926,14 +2044,22 @@ FlushMenuEntryDiskCache(*) {
         cacheText .= "END`n"
     }
 
+    if (WriteAtomicCacheFile(cacheFile, cacheText))
+        MenuEntryDiskCacheDirty := false
+}
+
+WriteAtomicCacheFile(cacheFile, content, encoding := "UTF-8-RAW") {
     tempFile := cacheFile "." GetOwnPid() ".tmp"
     try FileDelete tempFile
+
     try {
-        FileAppend cacheText, tempFile, "UTF-8-RAW"
+        FileAppend content, tempFile, encoding
         FileMove tempFile, cacheFile, 1
-        MenuEntryDiskCacheDirty := false
+        return true
     } catch {
+        ; Atomic write failed; remove the partial temp file and keep the dirty flag set.
         try FileDelete tempFile
+        return false
     }
 }
 
@@ -2017,77 +2143,73 @@ SetMenuItemShellIcon(folderMenu, itemName, itemPath, isFolder) {
     try {
         folderMenu.SetIcon(itemName, "HICON:*" hIcon, , MENU_ICON_SIZE)
     } catch {
+        ; Icons are cosmetic; keep the menu item usable when SetIcon fails.
     }
 }
 
 GetMenuShellIconHandle(itemPath, isFolder) {
     global IconHandleCache
 
+    profileTick := ProfileStart()
     if (isFolder)
-        return GetShellIconHandle(itemPath, isFolder)
+        return ProfileReturn("icon.menu", profileTick, GetShellIconHandle(itemPath, isFolder), "folder")
 
     ext := GetFileExtensionWithDot(itemPath)
     if (!IsShortcutIconExt(ext))
-        return GetShellIconHandle(itemPath, isFolder)
+        return ProfileReturn("icon.menu", profileTick, GetShellIconHandle(itemPath, isFolder), ext ? ext : "file")
 
     cacheKey := GetPathShellIconCacheKey(itemPath)
     if (IconHandleCache.Has(cacheKey))
-        return IconHandleCache[cacheKey]
+        return ProfileReturn("icon.menu", profileTick, IconHandleCache[cacheKey], "shortcut_hit")
 
     QueueShortcutIconWarmup(itemPath)
-    return GetGenericShellIconHandle(ext)
+    return ProfileReturn("icon.menu", profileTick, GetGenericShellIconHandle(ext), "shortcut_generic")
 }
 
 GetShellIconHandle(itemPath, isFolder) {
-    global IconHandleCache
-    static SHGFI_ICON := 0x000000100
-    static SHGFI_SMALLICON := 0x000000001
-    static SHGFI_USEFILEATTRIBUTES := 0x000000010
-    static FILE_ATTRIBUTE_DIRECTORY := 0x00000010
-    static FILE_ATTRIBUTE_NORMAL := 0x00000080
+    global IconHandleCache, SHGFI_ICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES
+    global FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL
 
+    profileTick := ProfileStart()
     cacheKey := GetShellIconCacheKey(itemPath, isFolder)
     if (IconHandleCache.Has(cacheKey))
-        return IconHandleCache[cacheKey]
+        return ProfileReturn("icon.shell", profileTick, IconHandleCache[cacheKey], "hit")
 
     flags := SHGFI_ICON | SHGFI_SMALLICON
     if (isFolder) {
         hIcon := TryGetShellIconHandle("Folder", FILE_ATTRIBUTE_DIRECTORY, flags | SHGFI_USEFILEATTRIBUTES)
-        return RememberShellIconHandle(cacheKey, hIcon)
+        return ProfileReturn("icon.shell", profileTick, RememberShellIconHandle(cacheKey, hIcon), "folder")
     }
 
     ext := GetFileExtensionWithDot(itemPath)
     if (ShouldUsePathSpecificIcon(ext)) {
         hIcon := TryGetShellIconHandle(itemPath, 0, flags)
-        return RememberShellIconHandle(cacheKey, hIcon)
+        return ProfileReturn("icon.shell", profileTick, RememberShellIconHandle(cacheKey, hIcon), "path:" ext)
     }
 
     if (ext) {
         hIcon := TryGetShellIconHandle(ext, FILE_ATTRIBUTE_NORMAL, flags | SHGFI_USEFILEATTRIBUTES)
-        return RememberShellIconHandle(cacheKey, hIcon)
+        return ProfileReturn("icon.shell", profileTick, RememberShellIconHandle(cacheKey, hIcon), "ext:" ext)
     }
 
-    return 0
+    return ProfileReturn("icon.shell", profileTick, 0, "none")
 }
 
 GetGenericShellIconHandle(ext) {
-    global IconHandleCache
-    static SHGFI_ICON := 0x000000100
-    static SHGFI_SMALLICON := 0x000000001
-    static SHGFI_USEFILEATTRIBUTES := 0x000000010
-    static FILE_ATTRIBUTE_NORMAL := 0x00000080
+    global IconHandleCache, SHGFI_ICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, FILE_ATTRIBUTE_NORMAL
 
+    profileTick := ProfileStart()
     ext := StrLower(ext)
     if (!ext)
-        return 0
+        return ProfileReturn("icon.generic", profileTick, 0, "none")
 
     cacheKey := "ext:" ext
     if (IconHandleCache.Has(cacheKey))
-        return IconHandleCache[cacheKey]
+        return ProfileReturn("icon.generic", profileTick, IconHandleCache[cacheKey], "hit")
 
     flags := SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES
     hIcon := TryGetShellIconHandle(ext, FILE_ATTRIBUTE_NORMAL, flags)
-    return RememberShellIconHandle(cacheKey, hIcon)
+    return ProfileReturn("icon.generic", profileTick, RememberShellIconHandle(cacheKey, hIcon), ext)
 }
 
 RememberShellIconHandle(cacheKey, hIcon) {
@@ -2104,13 +2226,13 @@ RememberShellIconHandle(cacheKey, hIcon) {
 }
 
 ShouldUsePathSpecificIcon(ext) {
-    lowered := StrLower(ext)
-    return lowered = ".exe" || lowered = ".lnk" || lowered = ".ico" || lowered = ".url"
+    global PATH_SPECIFIC_ICON_EXTS
+    return PATH_SPECIFIC_ICON_EXTS.Has(StrLower(ext))
 }
 
 IsShortcutIconExt(ext) {
-    lowered := StrLower(ext)
-    return lowered = ".lnk" || lowered = ".url"
+    global SHORTCUT_ICON_EXTS
+    return SHORTCUT_ICON_EXTS.Has(StrLower(ext))
 }
 
 GetPathShellIconCacheKey(itemPath) {
@@ -2219,11 +2341,7 @@ RememberShortcutIconPathInMemory(path) {
 TrimShortcutIconPathCache() {
     global SHORTCUT_ICON_PATH_CACHE_LIMIT, ShortcutIconPathCache, ShortcutIconPathCacheKeys
 
-    while (ShortcutIconPathCacheKeys.Length > SHORTCUT_ICON_PATH_CACHE_LIMIT) {
-        cacheKey := ShortcutIconPathCacheKeys.RemoveAt(1)
-        if (ShortcutIconPathCache.Has(cacheKey))
-            ShortcutIconPathCache.Delete(cacheKey)
-    }
+    TrimCacheToLimit(ShortcutIconPathCacheKeys, ShortcutIconPathCache, SHORTCUT_ICON_PATH_CACHE_LIMIT)
 }
 
 GetShortcutIconPathCacheKey(path) {
@@ -2317,15 +2435,8 @@ FlushShortcutIconPathDiskCache(*) {
         cacheText .= "PATH`t" EncodeCacheField(path) "`n"
     }
 
-    tempFile := cacheFile "." GetOwnPid() ".tmp"
-    try FileDelete tempFile
-    try {
-        FileAppend cacheText, tempFile, "UTF-8-RAW"
-        FileMove tempFile, cacheFile, 1
+    if (WriteAtomicCacheFile(cacheFile, cacheText))
         ShortcutIconPathDiskCacheDirty := false
-    } catch {
-        try FileDelete tempFile
-    }
 }
 
 GetShortcutIconPathDiskCachePath() {
@@ -2371,6 +2482,7 @@ TrimPathIconCache() {
 }
 
 TryGetShellIconHandle(itemPath, attributes, flags) {
+    profileTick := ProfileStart()
     shFileInfo := Buffer(A_PtrSize + SHFILEINFO_EXTRA_BYTES, 0)
     result := DllCall("Shell32\SHGetFileInfoW",
         "Str", itemPath,
@@ -2381,9 +2493,9 @@ TryGetShellIconHandle(itemPath, attributes, flags) {
         "UPtr")
 
     if (!result)
-        return 0
+        return ProfileReturn("icon.shgetfileinfo", profileTick, 0, "fail")
 
-    return NumGet(shFileInfo, 0, "Ptr")
+    return ProfileReturn("icon.shgetfileinfo", profileTick, NumGet(shFileInfo, 0, "Ptr"), "ok")
 }
 
 GetFileExtensionWithDot(itemPath) {
@@ -2395,12 +2507,51 @@ GetFileExtensionWithDot(itemPath) {
 
 AddDisabledItem(folderMenu, label) {
     itemName := EscapeMenuText(label)
-    folderMenu.Add(itemName, (*) => 0)
+    folderMenu.Add(itemName, NoOpCallback)
     folderMenu.Disable(itemName)
 }
 
-OpenPathCallback(path) {
-    return (*) => OpenPath(path)
+NoOpCallback(*) {
+    return 0
+}
+
+OpenRegisteredMenuPath(itemName := "", itemPos := 0, menuObj := 0) {
+    path := GetRegisteredMenuPathFromCallback(itemPos, menuObj)
+    if (!path)
+        return
+
+    OpenPath(path)
+}
+
+GetRegisteredMenuPathFromCallback(itemPos, menuObj) {
+    global CurrentMenuHandle, CurrentMenuPosition, CurrentPreviewPath, MenuPreviewByKey
+
+    if (menuObj && itemPos) {
+        try {
+            hMenu := menuObj.Handle
+        } catch {
+            hMenu := 0
+        }
+
+        if (hMenu) {
+            zeroBasedPosition := itemPos - 1
+            key := MenuPreviewKey("pos", hMenu, zeroBasedPosition)
+            if (MenuPreviewByKey.Has(key))
+                return MenuPreviewByKey[key]
+
+            fallbackKey := MenuPreviewKey("pos", hMenu, itemPos)
+            if (MenuPreviewByKey.Has(fallbackKey))
+                return MenuPreviewByKey[fallbackKey]
+        }
+    }
+
+    if (CurrentMenuHandle && CurrentMenuPosition >= 0) {
+        key := MenuPreviewKey("pos", CurrentMenuHandle, CurrentMenuPosition)
+        if (MenuPreviewByKey.Has(key))
+            return MenuPreviewByKey[key]
+    }
+
+    return CurrentPreviewPath
 }
 
 OpenPath(path) {
@@ -2456,11 +2607,45 @@ NormalizePathForCompare(path) {
     if (!path)
         return ""
 
-    normalized := StrReplace(path, "/", "\")
-    while (StrLen(normalized) > 3 && SubStr(normalized, StrLen(normalized), 1) = "\")
-        normalized := SubStr(normalized, 1, StrLen(normalized) - 1)
+    normalized := Trim(path, " `t`r`n")
+    normalized := StripSurroundingQuotes(normalized)
+    normalized := StrReplace(normalized, "/", "\")
+    normalized := TrimTrailingPathSeparators(normalized)
 
     return StrLower(normalized)
+}
+
+StripSurroundingQuotes(text) {
+    quote := Chr(34)
+    length := StrLen(text)
+    if (length >= 2 && SubStr(text, 1, 1) = quote && SubStr(text, length, 1) = quote)
+        return SubStr(text, 2, length - 2)
+
+    return text
+}
+
+TrimTrailingPathSeparators(path) {
+    while (ShouldTrimTrailingPathSeparator(path))
+        path := SubStr(path, 1, StrLen(path) - 1)
+
+    return path
+}
+
+ShouldTrimTrailingPathSeparator(path) {
+    length := StrLen(path)
+    if (length <= 1 || SubStr(path, length, 1) != "\")
+        return false
+
+    if (path = "\\")
+        return false
+
+    if (RegExMatch(path, "i)^[a-z]:\\$"))
+        return false
+
+    if (RegExMatch(path, "i)^\\\\\?\\[a-z]:\\$"))
+        return false
+
+    return true
 }
 
 IsHiddenOrSystem(path) {
@@ -2539,8 +2724,32 @@ TrayText(key) {
     return key
 }
 
+MenuText(key, params*) {
+    chinese := IsChineseSystemLanguage()
+
+    switch key {
+        case "openFolder":
+            return chinese ? "打开此文件夹" : "Open this folder"
+        case "readError":
+            return chinese ? "无法读取此文件夹" : "Unable to read this folder"
+        case "page":
+            return chinese ? "第 " params[1] " / " params[2] " 页" : "Page " params[1] " / " params[2]
+        case "nextPage":
+            return chinese ? "下一页(&N)" : "&Next page"
+        case "empty":
+            return chinese ? "空" : "Empty"
+        case "loading":
+            return chinese ? "正在加载..." : "Loading..."
+    }
+
+    return key
+}
+
 IsChineseSystemLanguage() {
-    return RegExMatch(A_Language, "i)^(0004|0404|0804|0C04|1004|1404)$")
+    static cached := ""
+    if (cached = "")
+        cached := RegExMatch(A_Language, "i)^(0004|0404|0804|0C04|1004|1404)$") ? "Y" : "N"
+    return cached = "Y"
 }
 
 OpenMenuEntryCacheFile(*) {
