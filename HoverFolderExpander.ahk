@@ -31,9 +31,20 @@ global PROCESS_QUERY_LIMITED_INFORMATION := 0x1000
 global MEM_COMMIT_RESERVE := 0x3000
 global MEM_RELEASE := 0x8000
 global PAGE_READWRITE := 0x04
-global ICON_PATH_CACHE_LIMIT := 128 ; exe/lnk/ico/url 这类按路径取图标的缓存上限
-global MENU_ENTRY_CACHE_TTL_MS := 30000 ; 文件夹菜单内容缓存的安全刷新间隔
+global ICON_PATH_CACHE_LIMIT := 256 ; exe/lnk/ico/url 这类按路径取图标的缓存上限
+global MENU_SHORTCUT_ICON_WARMUP_STEP_MS := 10 ; 菜单关闭后快速后台缓存快捷方式/url 真实图标
+global MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS := 120 ; 菜单显示时放慢检查，避免打扰菜单交互
+global MENU_SHORTCUT_ICON_WARMUP_QUEUE_LIMIT := 512 ; 待缓存快捷方式/url 图标队列上限
+global SHORTCUT_ICON_PATH_CACHE_LIMIT := 512 ; 持久记录多少个需要开机后台缓存真实图标的快捷方式/url
+global SHORTCUT_ICON_PATH_CACHE_VERSION := "HFE_SHORTCUT_ICON_PATHS_V1" ; 快捷方式图标路径列表版本
+global SHORTCUT_ICON_PATH_CACHE_WRITE_DELAY_MS := 1500 ; 图标路径列表落盘延迟
 global MENU_ENTRY_CACHE_LIMIT := 96 ; 文件夹菜单内容缓存上限
+global MENU_ENTRY_DISK_CACHE_VERSION := "HFE_MENU_CACHE_V2" ; 持久菜单缓存版本，用于开机后第一次构建加速
+global MENU_ENTRY_DISK_CACHE_WRITE_DELAY_MS := 1200 ; 菜单缓存落盘的延迟，避免频繁写文件
+global STARTUP_MENU_WARMUP_STEP_MS := 80 ; 分段预热桌面文件夹菜单缓存，避免启动时集中卡顿
+global STARTUP_MENU_WARMUP_LIMIT := 32 ; 启动后最多预热多少个桌面文件夹/文件夹快捷方式
+global STARTUP_MENU_WARMUP_SHORTCUT_SCAN_LIMIT := 96 ; 启动预热最多解析多少个桌面快捷方式
+global STARTUP_MENU_ICON_WARMUP_LIMIT := 45 ; 每个预热菜单最多提前取多少个首屏图标
 global SHFILEINFO_EXTRA_BYTES := 688 ; SHFILEINFOW 里固定字符数组部分的字节数
 global EXPLORER_RESTART_DELAY_MS := 1200 ; 切换 Explorer 设置后等待重启的时间
 global SINGLE_INSTANCE_CLOSE_WAIT_MS := 250 ; 启动时等待旧主进程退出的时间
@@ -64,8 +75,17 @@ global WatcherLastCloseTick := 0
 global WatcherNextHitTestTick := 0
 global IconHandleCache := Map()
 global IconPathCacheKeys := []
+global PendingShortcutIconWarmup := []
+global PendingShortcutIconWarmupKeys := Map()
+global ShortcutIconWarmupScheduled := false
+global ShortcutIconPathCache := Map()
+global ShortcutIconPathCacheKeys := []
+global ShortcutIconPathDiskCacheLoaded := false
+global ShortcutIconPathDiskCacheDirty := false
 global MenuEntryCache := Map()
 global MenuEntryCacheKeys := []
+global MenuEntryDiskCacheLoaded := false
+global MenuEntryDiskCacheDirty := false
 global DesktopResolveCache := Map()
 global DesktopResolveCacheKeys := []
 global DesktopRemoteListHwnd := 0
@@ -88,6 +108,9 @@ global QuickLookExePath := ""
 global STARTUP_SHORTCUT_NAME := "Hover Folder Expander.lnk"
 global EXPLORER_ADVANCED_REG := "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
 
+if (IsValidateMode())
+    ExitApp
+
 if (IsWatcherMode()) {
     StartWatcherMode()
     return
@@ -99,6 +122,10 @@ return
 IsWatcherMode() {
     global WATCHER_ARG
     return A_Args.Length >= 1 && A_Args[1] = WATCHER_ARG
+}
+
+IsValidateMode() {
+    return A_Args.Length >= 1 && A_Args[1] = "--validate"
 }
 
 StartMain() {
@@ -130,7 +157,10 @@ StartWatcherMode() {
 
 WarmStartupCaches(*) {
     try WarmDesktopListViewCache()
+    try EnsureMenuEntryDiskCacheLoaded()
+    try QueueCachedShortcutIconWarmups()
     try WarmNextShellIconCacheEntry(true)
+    try WarmNextDesktopMenuCacheEntry(true)
 }
 
 WarmDesktopListViewCache() {
@@ -181,6 +211,114 @@ WarmNextShellIconCacheEntry(reset := false) {
 
     if (nextIndex <= warmupItems.Length)
         SetTimer WarmNextShellIconCacheEntry, -STARTUP_ICON_WARMUP_STEP_MS
+}
+
+WarmNextDesktopMenuCacheEntry(reset := false) {
+    global STARTUP_MENU_WARMUP_STEP_MS, MenuShowing
+    static warmupPaths := false
+    static nextIndex := 1
+
+    if (reset || !warmupPaths) {
+        warmupPaths := GetDesktopMenuWarmupPaths()
+        nextIndex := 1
+    }
+
+    if (MenuShowing) {
+        SetTimer WarmNextDesktopMenuCacheEntry, -STARTUP_MENU_WARMUP_STEP_MS
+        return
+    }
+
+    if (nextIndex > warmupPaths.Length)
+        return
+
+    folderPath := warmupPaths[nextIndex]
+    nextIndex += 1
+
+    try {
+        entries := CollectMenuEntries(folderPath)
+        WarmMenuEntryIcons(entries)
+    } catch {
+    }
+
+    if (nextIndex <= warmupPaths.Length)
+        SetTimer WarmNextDesktopMenuCacheEntry, -STARTUP_MENU_WARMUP_STEP_MS
+}
+
+GetDesktopMenuWarmupPaths() {
+    global STARTUP_MENU_WARMUP_LIMIT, STARTUP_MENU_WARMUP_SHORTCUT_SCAN_LIMIT
+
+    paths := []
+    seen := Map()
+    scannedShortcuts := 0
+    for desktopDir in GetDesktopDirs() {
+        try {
+            Loop Files desktopDir "\*", "D" {
+                if (HasHiddenOrSystemAttrib(A_LoopFileAttrib))
+                    continue
+                AddUniqueMenuWarmupPath(paths, seen, A_LoopFileFullPath)
+                if (paths.Length >= STARTUP_MENU_WARMUP_LIMIT)
+                    return paths
+            }
+        } catch {
+        }
+
+        try {
+            Loop Files desktopDir "\*.lnk", "F" {
+                scannedShortcuts += 1
+                if (scannedShortcuts > STARTUP_MENU_WARMUP_SHORTCUT_SCAN_LIMIT)
+                    return paths
+                if (HasHiddenOrSystemAttrib(A_LoopFileAttrib))
+                    continue
+                targetPath := GetShortcutTarget(A_LoopFileFullPath)
+                if (targetPath && DirExist(targetPath) && !IsHiddenOrSystem(targetPath))
+                    AddUniqueMenuWarmupPath(paths, seen, targetPath)
+                if (paths.Length >= STARTUP_MENU_WARMUP_LIMIT)
+                    return paths
+            }
+        } catch {
+        }
+    }
+
+    return paths
+}
+
+AddUniqueMenuWarmupPath(paths, seen, folderPath) {
+    key := NormalizePathForCompare(folderPath)
+    if (!key || seen.Has(key))
+        return
+
+    seen[key] := true
+    paths.Push(folderPath)
+}
+
+WarmMenuEntryIcons(entries) {
+    global STARTUP_MENU_ICON_WARMUP_LIMIT, MenuShowing
+
+    if (!entries || entries.ReadError)
+        return
+
+    warmed := 0
+    for entry in entries.Folders {
+        if (MenuShowing)
+            return
+        try GetShellIconHandle(entry.Path, true)
+        warmed += 1
+        if (warmed >= STARTUP_MENU_ICON_WARMUP_LIMIT)
+            return
+    }
+
+    for entry in entries.Files {
+        if (MenuShowing)
+            return
+        ext := GetFileExtensionWithDot(entry.Path)
+        if (IsShortcutIconExt(ext))
+            QueueShortcutIconWarmup(entry.Path)
+        else
+            try GetShellIconHandle(entry.Path, false)
+        warmed += 1
+        if (warmed >= STARTUP_MENU_ICON_WARMUP_LIMIT)
+            return
+    }
 }
 
 EnsureSingleMainInstance() {
@@ -275,6 +413,8 @@ GetOwnPid() {
 CleanupMain(*) {
     global PID_FILE, MainMutexHandle
 
+    FlushMenuEntryDiskCache()
+    FlushShortcutIconPathDiskCache()
     ClearWatcherState()
     CleanupMenuMouseHook()
     CleanupDesktopListViewRemoteBuffer()
@@ -1546,14 +1686,13 @@ GetMenuPositionByItemId(hMenu, itemId) {
 CollectMenuEntries(folderPath) {
     global MenuEntryCache
 
+    EnsureMenuEntryDiskCacheLoaded()
     cacheKey := GetMenuEntryCacheKey(folderPath)
-    signature := GetFileSignature(folderPath)
+    signature := GetMenuEntrySignature(folderPath)
     if (signature && MenuEntryCache.Has(cacheKey)) {
         cached := MenuEntryCache[cacheKey]
-        if (cached.Signature = signature && A_TickCount - cached.Tick <= MENU_ENTRY_CACHE_TTL_MS) {
-            cached.Tick := A_TickCount
+        if (cached.Signature = signature)
             return cached.Entries
-        }
     }
 
     entries := ReadMenuEntries(folderPath)
@@ -1561,6 +1700,59 @@ CollectMenuEntries(folderPath) {
         RememberMenuEntries(cacheKey, signature, entries)
 
     return entries
+}
+
+GetMenuEntrySignature(folderPath) {
+    baseSignature := GetFileSignature(folderPath)
+    if (!baseSignature)
+        return ""
+
+    contentSignature := GetDirectoryEntryContentSignature(folderPath)
+    if (!contentSignature)
+        return ""
+
+    return "v2:" baseSignature ":" contentSignature
+}
+
+GetDirectoryEntryContentSignature(folderPath) {
+    folderCount := 0
+    fileCount := 0
+    hash := 2166136261
+
+    try {
+        Loop Files folderPath "\*", "D" {
+            if (HasHiddenOrSystemAttrib(A_LoopFileAttrib))
+                continue
+
+            folderCount += 1
+            hash := UpdateMenuEntrySignatureHash(hash, "D", A_LoopFileName)
+        }
+
+        Loop Files folderPath "\*", "F" {
+            if (HasHiddenOrSystemAttrib(A_LoopFileAttrib))
+                continue
+
+            fileCount += 1
+            hash := UpdateMenuEntrySignatureHash(hash, "F", A_LoopFileName)
+        }
+    } catch {
+        return ""
+    }
+
+    return "d" folderCount ":f" fileCount ":h" Format("{:08X}", hash)
+}
+
+UpdateMenuEntrySignatureHash(hash, kind, name) {
+    return UpdateFnv1a32(hash, kind "|" name "`n")
+}
+
+UpdateFnv1a32(hash, text) {
+    Loop Parse text {
+        hash := hash ^ Ord(A_LoopField)
+        hash := Mod(hash * 16777619, 0x100000000)
+    }
+
+    return hash
 }
 
 ReadMenuEntries(folderPath) {
@@ -1595,6 +1787,11 @@ GetMenuEntryCacheKey(folderPath) {
 }
 
 RememberMenuEntries(cacheKey, signature, entries) {
+    RememberMenuEntriesInMemory(cacheKey, signature, entries)
+    ScheduleMenuEntryDiskCacheFlush()
+}
+
+RememberMenuEntriesInMemory(cacheKey, signature, entries) {
     global MenuEntryCache, MenuEntryCacheKeys
 
     if (!cacheKey)
@@ -1603,7 +1800,7 @@ RememberMenuEntries(cacheKey, signature, entries) {
     if (!MenuEntryCache.Has(cacheKey))
         MenuEntryCacheKeys.Push(cacheKey)
 
-    MenuEntryCache[cacheKey] := { Signature: signature, Tick: A_TickCount, Entries: entries }
+    MenuEntryCache[cacheKey] := { Signature: signature, Entries: entries }
     TrimMenuEntryCache()
 }
 
@@ -1615,6 +1812,157 @@ TrimMenuEntryCache() {
         if (MenuEntryCache.Has(cacheKey))
             MenuEntryCache.Delete(cacheKey)
     }
+}
+
+EnsureMenuEntryDiskCacheLoaded() {
+    global MenuEntryDiskCacheLoaded
+
+    if (MenuEntryDiskCacheLoaded)
+        return
+
+    MenuEntryDiskCacheLoaded := true
+    LoadMenuEntryDiskCache()
+}
+
+LoadMenuEntryDiskCache() {
+    global MENU_ENTRY_DISK_CACHE_VERSION
+
+    cacheFile := GetMenuEntryDiskCachePath()
+    if (!FileExist(cacheFile))
+        return
+
+    try {
+        text := FileRead(cacheFile, "UTF-8")
+    } catch {
+        return
+    }
+
+    currentKey := ""
+    currentSignature := ""
+    currentEntries := false
+    Loop Parse text, "`n", "`r" {
+        line := A_LoopField
+        if (A_Index = 1) {
+            line := StrReplace(line, Chr(0xFEFF))
+            if (line != MENU_ENTRY_DISK_CACHE_VERSION)
+                return
+            continue
+        }
+
+        if (!line)
+            continue
+
+        fields := StrSplit(line, "`t")
+        marker := fields.Length >= 1 ? fields[1] : ""
+        if (marker = "FOLDER") {
+            RememberLoadedMenuEntryCacheRecord(currentKey, currentSignature, currentEntries)
+            currentKey := fields.Length >= 2 ? DecodeCacheField(fields[2]) : ""
+            currentSignature := fields.Length >= 3 ? DecodeCacheField(fields[3]) : ""
+            currentEntries := { Folders: [], Files: [], ReadError: false }
+            continue
+        }
+
+        if (marker = "END") {
+            RememberLoadedMenuEntryCacheRecord(currentKey, currentSignature, currentEntries)
+            currentKey := ""
+            currentSignature := ""
+            currentEntries := false
+            continue
+        }
+
+        if (!currentEntries || fields.Length < 3)
+            continue
+
+        entry := { Name: DecodeCacheField(fields[2]), Path: DecodeCacheField(fields[3]) }
+        if (marker = "D")
+            currentEntries.Folders.Push(entry)
+        else if (marker = "F")
+            currentEntries.Files.Push(entry)
+    }
+
+    RememberLoadedMenuEntryCacheRecord(currentKey, currentSignature, currentEntries)
+}
+
+RememberLoadedMenuEntryCacheRecord(cacheKey, signature, entries) {
+    if (!cacheKey || !signature || !entries || entries.ReadError)
+        return
+
+    RememberMenuEntriesInMemory(cacheKey, signature, entries)
+}
+
+ScheduleMenuEntryDiskCacheFlush() {
+    global MenuEntryDiskCacheDirty, MENU_ENTRY_DISK_CACHE_WRITE_DELAY_MS
+
+    MenuEntryDiskCacheDirty := true
+    SetTimer FlushMenuEntryDiskCache, -MENU_ENTRY_DISK_CACHE_WRITE_DELAY_MS
+}
+
+FlushMenuEntryDiskCache(*) {
+    global MenuEntryDiskCacheDirty, MenuEntryCache, MenuEntryCacheKeys, MENU_ENTRY_DISK_CACHE_VERSION
+
+    if (!MenuEntryDiskCacheDirty)
+        return
+
+    cacheDir := GetMenuEntryDiskCacheDir()
+    cacheFile := GetMenuEntryDiskCachePath()
+    try DirCreate cacheDir
+
+    cacheText := MENU_ENTRY_DISK_CACHE_VERSION "`n"
+    for cacheKey in MenuEntryCacheKeys {
+        if (!MenuEntryCache.Has(cacheKey))
+            continue
+
+        cached := MenuEntryCache[cacheKey]
+        if (!cached.HasOwnProp("Entries") || !cached.HasOwnProp("Signature") || !cached.Signature)
+            continue
+        if (cached.Entries.ReadError)
+            continue
+
+        cacheText .= "FOLDER`t" EncodeCacheField(cacheKey) "`t" EncodeCacheField(cached.Signature) "`n"
+        for entry in cached.Entries.Folders
+            cacheText .= "D`t" EncodeCacheField(entry.Name) "`t" EncodeCacheField(entry.Path) "`n"
+        for entry in cached.Entries.Files
+            cacheText .= "F`t" EncodeCacheField(entry.Name) "`t" EncodeCacheField(entry.Path) "`n"
+        cacheText .= "END`n"
+    }
+
+    tempFile := cacheFile "." GetOwnPid() ".tmp"
+    try FileDelete tempFile
+    try {
+        FileAppend cacheText, tempFile, "UTF-8-RAW"
+        FileMove tempFile, cacheFile, 1
+        MenuEntryDiskCacheDirty := false
+    } catch {
+        try FileDelete tempFile
+    }
+}
+
+GetMenuEntryDiskCacheDir() {
+    localAppData := EnvGet("LOCALAPPDATA")
+    if (!localAppData)
+        localAppData := A_Temp
+
+    return localAppData "\HoverFolderExpander"
+}
+
+GetMenuEntryDiskCachePath() {
+    return GetMenuEntryDiskCacheDir() "\menu-entry-cache.tsv"
+}
+
+EncodeCacheField(value) {
+    value := StrReplace(value, "%", "%25")
+    value := StrReplace(value, "`t", "%09")
+    value := StrReplace(value, "`r", "%0D")
+    value := StrReplace(value, "`n", "%0A")
+    return value
+}
+
+DecodeCacheField(value) {
+    value := StrReplace(value, "%0A", "`n")
+    value := StrReplace(value, "%0D", "`r")
+    value := StrReplace(value, "%09", "`t")
+    value := StrReplace(value, "%25", "%")
+    return value
 }
 
 SortEntriesByName(entries) {
@@ -1662,7 +2010,7 @@ EscapeMenuText(text) {
 SetMenuItemShellIcon(folderMenu, itemName, itemPath, isFolder) {
     global MENU_ICON_SIZE
 
-    hIcon := GetShellIconHandle(itemPath, isFolder)
+    hIcon := GetMenuShellIconHandle(itemPath, isFolder)
     if (!hIcon)
         return
 
@@ -1670,6 +2018,24 @@ SetMenuItemShellIcon(folderMenu, itemName, itemPath, isFolder) {
         folderMenu.SetIcon(itemName, "HICON:*" hIcon, , MENU_ICON_SIZE)
     } catch {
     }
+}
+
+GetMenuShellIconHandle(itemPath, isFolder) {
+    global IconHandleCache
+
+    if (isFolder)
+        return GetShellIconHandle(itemPath, isFolder)
+
+    ext := GetFileExtensionWithDot(itemPath)
+    if (!IsShortcutIconExt(ext))
+        return GetShellIconHandle(itemPath, isFolder)
+
+    cacheKey := GetPathShellIconCacheKey(itemPath)
+    if (IconHandleCache.Has(cacheKey))
+        return IconHandleCache[cacheKey]
+
+    QueueShortcutIconWarmup(itemPath)
+    return GetGenericShellIconHandle(ext)
 }
 
 GetShellIconHandle(itemPath, isFolder) {
@@ -1704,6 +2070,26 @@ GetShellIconHandle(itemPath, isFolder) {
     return 0
 }
 
+GetGenericShellIconHandle(ext) {
+    global IconHandleCache
+    static SHGFI_ICON := 0x000000100
+    static SHGFI_SMALLICON := 0x000000001
+    static SHGFI_USEFILEATTRIBUTES := 0x000000010
+    static FILE_ATTRIBUTE_NORMAL := 0x00000080
+
+    ext := StrLower(ext)
+    if (!ext)
+        return 0
+
+    cacheKey := "ext:" ext
+    if (IconHandleCache.Has(cacheKey))
+        return IconHandleCache[cacheKey]
+
+    flags := SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES
+    hIcon := TryGetShellIconHandle(ext, FILE_ATTRIBUTE_NORMAL, flags)
+    return RememberShellIconHandle(cacheKey, hIcon)
+}
+
 RememberShellIconHandle(cacheKey, hIcon) {
     global IconHandleCache, IconPathCacheKeys
 
@@ -1722,13 +2108,237 @@ ShouldUsePathSpecificIcon(ext) {
     return lowered = ".exe" || lowered = ".lnk" || lowered = ".ico" || lowered = ".url"
 }
 
+IsShortcutIconExt(ext) {
+    lowered := StrLower(ext)
+    return lowered = ".lnk" || lowered = ".url"
+}
+
+GetPathShellIconCacheKey(itemPath) {
+    return "path:" StrLower(itemPath)
+}
+
+QueueShortcutIconWarmup(itemPath, rememberPath := true) {
+    global IconHandleCache, PendingShortcutIconWarmup, PendingShortcutIconWarmupKeys, ShortcutIconWarmupScheduled
+    global MENU_SHORTCUT_ICON_WARMUP_STEP_MS, MENU_SHORTCUT_ICON_WARMUP_QUEUE_LIMIT
+
+    cacheKey := GetPathShellIconCacheKey(itemPath)
+    if (rememberPath)
+        RememberShortcutIconPath(itemPath)
+
+    if (!cacheKey || IconHandleCache.Has(cacheKey) || PendingShortcutIconWarmupKeys.Has(cacheKey))
+        return
+
+    while (PendingShortcutIconWarmup.Length >= MENU_SHORTCUT_ICON_WARMUP_QUEUE_LIMIT) {
+        dropped := PendingShortcutIconWarmup.RemoveAt(1)
+        if (PendingShortcutIconWarmupKeys.Has(dropped.Key))
+            PendingShortcutIconWarmupKeys.Delete(dropped.Key)
+    }
+
+    PendingShortcutIconWarmup.Push({ Key: cacheKey, Path: itemPath })
+    PendingShortcutIconWarmupKeys[cacheKey] := true
+
+    if (!ShortcutIconWarmupScheduled) {
+        ShortcutIconWarmupScheduled := true
+        SetTimer WarmNextShortcutIconCacheEntry, -MENU_SHORTCUT_ICON_WARMUP_STEP_MS
+    }
+}
+
+WarmNextShortcutIconCacheEntry(*) {
+    global PendingShortcutIconWarmup, PendingShortcutIconWarmupKeys, ShortcutIconWarmupScheduled
+    global MENU_SHORTCUT_ICON_WARMUP_STEP_MS, MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS, MenuShowing
+
+    if (MenuShowing) {
+        SetTimer WarmNextShortcutIconCacheEntry, -MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS
+        return
+    }
+
+    if (!PendingShortcutIconWarmup.Length) {
+        ShortcutIconWarmupScheduled := false
+        return
+    }
+
+    item := PendingShortcutIconWarmup.RemoveAt(1)
+    if (PendingShortcutIconWarmupKeys.Has(item.Key))
+        PendingShortcutIconWarmupKeys.Delete(item.Key)
+
+    try GetShellIconHandle(item.Path, false)
+
+    if (PendingShortcutIconWarmup.Length) {
+        SetTimer WarmNextShortcutIconCacheEntry, -MENU_SHORTCUT_ICON_WARMUP_STEP_MS
+    } else {
+        ShortcutIconWarmupScheduled := false
+    }
+}
+
+QueueCachedShortcutIconWarmups() {
+    global ShortcutIconPathCache, ShortcutIconPathCacheKeys
+
+    EnsureShortcutIconPathDiskCacheLoaded()
+
+    for cacheKey in ShortcutIconPathCacheKeys {
+        if (!ShortcutIconPathCache.Has(cacheKey))
+            continue
+
+        path := ShortcutIconPathCache[cacheKey].Path
+        if (!IsShortcutIconPath(path))
+            continue
+
+        QueueShortcutIconWarmup(path, false)
+    }
+}
+
+RememberShortcutIconPath(path) {
+    EnsureShortcutIconPathDiskCacheLoaded()
+    if (!IsShortcutIconPath(path))
+        return
+
+    if (RememberShortcutIconPathInMemory(path))
+        ScheduleShortcutIconPathDiskCacheFlush()
+}
+
+RememberShortcutIconPathInMemory(path) {
+    global ShortcutIconPathCache, ShortcutIconPathCacheKeys
+
+    cacheKey := GetShortcutIconPathCacheKey(path)
+    if (!cacheKey)
+        return false
+
+    changed := false
+    if (!ShortcutIconPathCache.Has(cacheKey)) {
+        ShortcutIconPathCacheKeys.Push(cacheKey)
+        changed := true
+    } else if (ShortcutIconPathCache[cacheKey].Path != path) {
+        changed := true
+    }
+
+    ShortcutIconPathCache[cacheKey] := { Path: path }
+    TrimShortcutIconPathCache()
+    return changed
+}
+
+TrimShortcutIconPathCache() {
+    global SHORTCUT_ICON_PATH_CACHE_LIMIT, ShortcutIconPathCache, ShortcutIconPathCacheKeys
+
+    while (ShortcutIconPathCacheKeys.Length > SHORTCUT_ICON_PATH_CACHE_LIMIT) {
+        cacheKey := ShortcutIconPathCacheKeys.RemoveAt(1)
+        if (ShortcutIconPathCache.Has(cacheKey))
+            ShortcutIconPathCache.Delete(cacheKey)
+    }
+}
+
+GetShortcutIconPathCacheKey(path) {
+    cacheKey := NormalizePathForCompare(path)
+    return cacheKey ? cacheKey : StrLower(path)
+}
+
+IsShortcutIconPath(path) {
+    return path && IsShortcutIconExt(GetFileExtensionWithDot(path)) && FileExist(path)
+}
+
+EnsureShortcutIconPathDiskCacheLoaded() {
+    global ShortcutIconPathDiskCacheLoaded
+
+    if (ShortcutIconPathDiskCacheLoaded)
+        return
+
+    ShortcutIconPathDiskCacheLoaded := true
+    LoadShortcutIconPathDiskCache()
+}
+
+LoadShortcutIconPathDiskCache() {
+    global SHORTCUT_ICON_PATH_CACHE_VERSION
+
+    cacheFile := GetShortcutIconPathDiskCachePath()
+    if (!FileExist(cacheFile))
+        return
+
+    try {
+        text := FileRead(cacheFile, "UTF-8")
+    } catch {
+        return
+    }
+
+    skipped := false
+    Loop Parse text, "`n", "`r" {
+        line := A_LoopField
+        if (A_Index = 1) {
+            line := StrReplace(line, Chr(0xFEFF))
+            if (line != SHORTCUT_ICON_PATH_CACHE_VERSION)
+                return
+            continue
+        }
+
+        if (!line)
+            continue
+
+        fields := StrSplit(line, "`t")
+        if (fields.Length < 2 || fields[1] != "PATH") {
+            skipped := true
+            continue
+        }
+
+        path := DecodeCacheField(fields[2])
+        if (IsShortcutIconPath(path))
+            RememberShortcutIconPathInMemory(path)
+        else
+            skipped := true
+    }
+
+    if (skipped)
+        ScheduleShortcutIconPathDiskCacheFlush()
+}
+
+ScheduleShortcutIconPathDiskCacheFlush() {
+    global ShortcutIconPathDiskCacheDirty, SHORTCUT_ICON_PATH_CACHE_WRITE_DELAY_MS
+
+    ShortcutIconPathDiskCacheDirty := true
+    SetTimer FlushShortcutIconPathDiskCache, -SHORTCUT_ICON_PATH_CACHE_WRITE_DELAY_MS
+}
+
+FlushShortcutIconPathDiskCache(*) {
+    global ShortcutIconPathDiskCacheDirty, ShortcutIconPathCache, ShortcutIconPathCacheKeys, SHORTCUT_ICON_PATH_CACHE_VERSION
+
+    if (!ShortcutIconPathDiskCacheDirty)
+        return
+
+    cacheDir := GetMenuEntryDiskCacheDir()
+    cacheFile := GetShortcutIconPathDiskCachePath()
+    try DirCreate cacheDir
+
+    cacheText := SHORTCUT_ICON_PATH_CACHE_VERSION "`n"
+    for cacheKey in ShortcutIconPathCacheKeys {
+        if (!ShortcutIconPathCache.Has(cacheKey))
+            continue
+
+        path := ShortcutIconPathCache[cacheKey].Path
+        if (!IsShortcutIconPath(path))
+            continue
+
+        cacheText .= "PATH`t" EncodeCacheField(path) "`n"
+    }
+
+    tempFile := cacheFile "." GetOwnPid() ".tmp"
+    try FileDelete tempFile
+    try {
+        FileAppend cacheText, tempFile, "UTF-8-RAW"
+        FileMove tempFile, cacheFile, 1
+        ShortcutIconPathDiskCacheDirty := false
+    } catch {
+        try FileDelete tempFile
+    }
+}
+
+GetShortcutIconPathDiskCachePath() {
+    return GetMenuEntryDiskCacheDir() "\shortcut-icon-paths.tsv"
+}
+
 GetShellIconCacheKey(itemPath, isFolder) {
     if (isFolder)
         return "folder"
 
     ext := StrLower(GetFileExtensionWithDot(itemPath))
     if (ShouldUsePathSpecificIcon(ext))
-        return "path:" StrLower(itemPath)
+        return GetPathShellIconCacheKey(itemPath)
 
     if (ext)
         return "ext:" ext
@@ -1876,6 +2486,8 @@ SetupTray() {
     UpdateStartWithWindowsTrayCheck()
     A_TrayMenu.Add(TrayText("infotips"), ToggleExplorerInfoTips)
     UpdateExplorerInfoTipsTrayCheck()
+    A_TrayMenu.Add(TrayText("openCache"), OpenMenuEntryCacheFile)
+    A_TrayMenu.Add(TrayText("openIconPathCache"), OpenShortcutIconPathCacheFile)
     A_TrayMenu.Add()
     A_TrayMenu.Add(TrayText("reload"), (*) => Reload())
     A_TrayMenu.Add(TrayText("exit"), (*) => ExitApp())
@@ -1914,6 +2526,10 @@ TrayText(key) {
             return chinese ? "开机自启" : "Start with Windows"
         case "infotips":
             return chinese ? "资源管理器提示" : "Explorer InfoTips"
+        case "openCache":
+            return chinese ? "打开菜单缓存文件" : "Open menu cache file"
+        case "openIconPathCache":
+            return chinese ? "打开图标路径缓存" : "Open icon path cache"
         case "reload":
             return chinese ? "重新加载" : "Reload"
         case "exit":
@@ -1925,6 +2541,52 @@ TrayText(key) {
 
 IsChineseSystemLanguage() {
     return RegExMatch(A_Language, "i)^(0004|0404|0804|0C04|1004|1404)$")
+}
+
+OpenMenuEntryCacheFile(*) {
+    global MenuEntryDiskCacheDirty
+
+    EnsureMenuEntryDiskCacheLoaded()
+    MenuEntryDiskCacheDirty := true
+    FlushMenuEntryDiskCache()
+    cacheFile := EnsureMenuEntryDiskCacheFile()
+    if (cacheFile)
+        OpenPath(cacheFile)
+}
+
+EnsureMenuEntryDiskCacheFile() {
+    global MENU_ENTRY_DISK_CACHE_VERSION
+
+    cacheDir := GetMenuEntryDiskCacheDir()
+    cacheFile := GetMenuEntryDiskCachePath()
+    try DirCreate cacheDir
+
+    if (!FileExist(cacheFile)) {
+        try FileAppend MENU_ENTRY_DISK_CACHE_VERSION "`n", cacheFile, "UTF-8-RAW"
+    }
+
+    return cacheFile
+}
+
+OpenShortcutIconPathCacheFile(*) {
+    FlushShortcutIconPathDiskCache()
+    cacheFile := EnsureShortcutIconPathCacheFile()
+    if (cacheFile)
+        OpenPath(cacheFile)
+}
+
+EnsureShortcutIconPathCacheFile() {
+    global SHORTCUT_ICON_PATH_CACHE_VERSION
+
+    cacheDir := GetMenuEntryDiskCacheDir()
+    cacheFile := GetShortcutIconPathDiskCachePath()
+    try DirCreate cacheDir
+
+    if (!FileExist(cacheFile)) {
+        try FileAppend SHORTCUT_ICON_PATH_CACHE_VERSION "`n", cacheFile, "UTF-8-RAW"
+    }
+
+    return cacheFile
 }
 
 ToggleStartWithWindows(*) {
