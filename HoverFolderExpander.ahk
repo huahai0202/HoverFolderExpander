@@ -6,120 +6,145 @@ CoordMode "Mouse", "Screen"
 CoordMode "Menu", "Screen"
 SetWorkingDir A_ScriptDir
 
-global POLL_MS := 100 ; 鼠标位置轮询间隔，单位毫秒
-global HOVER_MS := 220 ; 鼠标停在同一个桌面文件夹上多久后展开菜单，单位毫秒（已修复回收站触发问题）
-global POINTER_BLOCK_MS := 900 ; 左键点击桌面文件夹后暂停触发多久，避免双击打开时误弹菜单
-global CONTEXT_BLOCK_MS := 900 ; 右键菜单/原生菜单出现后暂停触发多久，避免覆盖系统菜单
-global MAX_ITEMS_PER_MENU := 45 ; 每一页菜单最多显示多少个条目，超出后分页
-global MAX_DEPTH := 5 ; 子文件夹级联菜单的最大递归层数
-global MENU_ICON_SIZE := 16 ; 菜单项图标大小，单位像素
-global MENU_MOUSE_SUPPRESS_MS := 500 ; 菜单文件夹点击被处理后吞掉鼠标抬起的时间
-global MENU_OPEN_CLICK_DEBOUNCE_MS := 300 ; 防止一次点击重复触发打开文件夹
-global OPEN_PATH_DEBOUNCE_MS := 700 ; 防止同一路径短时间内被多个回调重复打开
-global DESKTOP_HIT_CACHE_MS := 280 ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
-global DESKTOP_RESOLVE_CACHE_TTL_MS := 3000 ; 桌面图标名解析结果缓存多久，减少重复检查快捷方式和文件夹
-global DESKTOP_RESOLVE_CACHE_LIMIT := 256 ; 桌面图标解析缓存上限
-global DESKTOP_SCOPE_SIGNATURE_CACHE_MS := 500 ; 桌面目录签名的短缓存，减少轮询期间重复读取目录属性
-global WATCHER_CLOSE_REPEAT_MS := 300 ; watcher 重复发送 Esc 的最短间隔
-global WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS := 650 ; watcher 已关闭菜单后延后重做桌面命中检测
-global DESKTOP_REMOTE_BUFFER_BYTES := 4096 ; 桌面 ListView 跨进程消息复用的远程缓冲区大小
-global DESKTOP_LVITEM_TEXT_CHARS := 520 ; 单个桌面图标文本读取的最大字符数
-global PROCESS_VM_OPERATION := 0x0008
-global PROCESS_VM_READ := 0x0010
-global PROCESS_VM_WRITE := 0x0020
-global PROCESS_QUERY_LIMITED_INFORMATION := 0x1000
-global MEM_COMMIT_RESERVE := 0x3000
-global MEM_RELEASE := 0x8000
-global PAGE_READWRITE := 0x04
-global SHGFI_ICON := 0x000000100
-global SHGFI_SMALLICON := 0x000000001
-global SHGFI_USEFILEATTRIBUTES := 0x000000010
-global FILE_ATTRIBUTE_DIRECTORY := 0x00000010
-global FILE_ATTRIBUTE_NORMAL := 0x00000080
-global ICON_PATH_CACHE_LIMIT := 256 ; exe/lnk/ico/url 这类按路径取图标的缓存上限
-global MENU_SHORTCUT_ICON_WARMUP_STEP_MS := 10 ; 菜单关闭后快速后台缓存快捷方式/url 真实图标
-global MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS := 120 ; 菜单显示时放慢检查，避免打扰菜单交互
-global MENU_SHORTCUT_ICON_WARMUP_QUEUE_LIMIT := 512 ; 待缓存快捷方式/url 图标队列上限
-global SHORTCUT_ICON_PATH_CACHE_LIMIT := 512 ; 持久记录多少个需要开机后台缓存真实图标的快捷方式/url
-global SHORTCUT_ICON_PATH_CACHE_VERSION := "HFE_SHORTCUT_ICON_PATHS_V1" ; 快捷方式图标路径列表版本
-global SHORTCUT_ICON_PATH_CACHE_WRITE_DELAY_MS := 1500 ; 图标路径列表落盘延迟
-global MENU_ENTRY_CACHE_LIMIT := 96 ; 文件夹菜单内容缓存上限
-global MENU_ENTRY_DISK_CACHE_VERSION := "HFE_MENU_CACHE_V2" ; 持久菜单缓存版本，用于开机后第一次构建加速
-global MENU_ENTRY_DISK_CACHE_WRITE_DELAY_MS := 1200 ; 菜单缓存落盘的延迟，避免频繁写文件
-global STARTUP_MENU_WARMUP_STEP_MS := 80 ; 分段预热桌面文件夹菜单缓存，避免启动时集中卡顿
-global STARTUP_MENU_WARMUP_LIMIT := 32 ; 启动后最多预热多少个桌面文件夹/文件夹快捷方式
-global STARTUP_MENU_WARMUP_SHORTCUT_SCAN_LIMIT := 96 ; 启动预热最多解析多少个桌面快捷方式
-global STARTUP_MENU_ICON_WARMUP_LIMIT := 45 ; 每个预热菜单最多提前取多少个首屏图标
-global SHFILEINFO_EXTRA_BYTES := 688 ; SHFILEINFOW 里固定字符数组部分的字节数
-global EXPLORER_RESTART_DELAY_MS := 1200 ; 切换 Explorer 设置后等待重启的时间
-global SINGLE_INSTANCE_CLOSE_WAIT_MS := 250 ; 启动时等待旧主进程退出的时间
-global SINGLE_INSTANCE_RETRY_MS := 100 ; 旧主进程释放互斥量后的重试间隔
-global SINGLE_INSTANCE_RETRY_COUNT := 10 ; 等待旧主进程释放互斥量的重试次数
-global STARTUP_WARMUP_DELAY_MS := 1000 ; 启动后延迟预热桌面读取和常用 Shell 图标缓存
-global STARTUP_ICON_WARMUP_STEP_MS := 75 ; 分段预热图标，降低启动阶段 Shell 图标 API 的瞬时压力
-global PERF_ENABLED := IsEnvFlagEnabled("HFE_PROFILE") ; 设置 HFE_PROFILE=1 时启用轻量性能统计
-global PERF_FLUSH_DELAY_MS := 2500 ; 性能统计聚合写入间隔，避免频繁写日志
-global PERF_SLOW_CALL_MS := 16 ; 超过一帧预算的调用计入 slow
-global PERF_LOG_FILE := A_Temp "\HoverFolderExpander.perf.log"
-global PATH_SPECIFIC_ICON_EXTS := Map(".exe", true, ".lnk", true, ".ico", true, ".url", true)
-global SHORTCUT_ICON_EXTS := Map(".lnk", true, ".url", true)
-global MAIN_MUTEX_NAME := "Local\HoverFolderExpander.Main" ; 主进程命名互斥量，替代 WMI 扫描
-global WATCHER_ARG := "--watcher" ; 启动守护进程时使用的命令行标记
-global PID_FILE := A_Temp "\HoverFolderExpander.main.pid" ; 主进程 PID 临时文件，用于避免重复运行
-global STATE_FILE := A_Temp "\HoverFolderExpander.menu.txt" ; 主进程和守护进程共享的当前菜单状态文件
+global HFE_CFG := {
+    POLL_MS: 100, ; 鼠标位置轮询间隔，单位毫秒
+    HOVER_MS: 220, ; 鼠标停在同一个桌面文件夹上多久后展开菜单，单位毫秒（已修复回收站触发问题）
+    POINTER_BLOCK_MS: 900, ; 左键点击桌面文件夹后暂停触发多久，避免双击打开时误弹菜单
+    CONTEXT_BLOCK_MS: 900, ; 右键菜单/原生菜单出现后暂停触发多久，避免覆盖系统菜单
+    MAX_ITEMS_PER_MENU: 45, ; 每一页菜单最多显示多少个条目，超出后分页
+    MAX_DEPTH: 5, ; 子文件夹级联菜单的最大递归层数
+    MENU_ICON_SIZE: 16, ; 菜单项图标大小，单位像素
+    MENU_MOUSE_SUPPRESS_MS: 500, ; 菜单文件夹点击被处理后吞掉鼠标抬起的时间
+    MENU_OPEN_CLICK_DEBOUNCE_MS: 300, ; 防止一次点击重复触发打开文件夹
+    OPEN_PATH_DEBOUNCE_MS: 700, ; 防止同一路径短时间内被多个回调重复打开
+    DESKTOP_HIT_CACHE_MS: 280, ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
+    DESKTOP_RESOLVE_CACHE_TTL_MS: 3000, ; 桌面图标名解析结果缓存多久，减少重复检查快捷方式和文件夹
+    DESKTOP_RESOLVE_CACHE_LIMIT: 256, ; 桌面图标解析缓存上限
+    DESKTOP_SCOPE_SIGNATURE_CACHE_MS: 500, ; 桌面目录签名的短缓存，减少轮询期间重复读取目录属性
+    WATCHER_CLOSE_REPEAT_MS: 300, ; watcher 重复发送 Esc 的最短间隔
+    WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS: 650, ; watcher 已关闭菜单后延后重做桌面命中检测
+    DESKTOP_REMOTE_BUFFER_BYTES: 4096, ; 桌面 ListView 跨进程消息复用的远程缓冲区大小
+    DESKTOP_LVITEM_TEXT_CHARS: 520, ; 单个桌面图标文本读取的最大字符数
+    ICON_PATH_CACHE_LIMIT: 256, ; exe/lnk/ico/url 这类按路径取图标的缓存上限
+    MENU_SHORTCUT_ICON_WARMUP_STEP_MS: 10, ; 菜单关闭后快速后台缓存快捷方式/url 真实图标
+    MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS: 120, ; 菜单显示时放慢检查，避免打扰菜单交互
+    MENU_SHORTCUT_ICON_WARMUP_QUEUE_LIMIT: 512, ; 待缓存快捷方式/url 图标队列上限
+    SHORTCUT_ICON_PATH_CACHE_LIMIT: 512, ; 持久记录多少个需要开机后台缓存真实图标的快捷方式/url
+    SHORTCUT_ICON_PATH_CACHE_VERSION: "HFE_SHORTCUT_ICON_PATHS_V1", ; 快捷方式图标路径列表版本
+    SHORTCUT_ICON_PATH_CACHE_WRITE_DELAY_MS: 1500, ; 图标路径列表落盘延迟
+    MENU_ENTRY_CACHE_LIMIT: 96, ; 文件夹菜单内容缓存上限
+    MENU_ENTRY_DISK_CACHE_VERSION: "HFE_MENU_CACHE_V2", ; 持久菜单缓存版本，用于开机后第一次构建加速
+    MENU_ENTRY_DISK_CACHE_WRITE_DELAY_MS: 1200, ; 菜单缓存落盘的延迟，避免频繁写文件
+    STARTUP_MENU_WARMUP_STEP_MS: 80, ; 分段预热桌面文件夹菜单缓存，避免启动时集中卡顿
+    STARTUP_MENU_WARMUP_LIMIT: 32, ; 启动后最多预热多少个桌面文件夹/文件夹快捷方式
+    STARTUP_MENU_WARMUP_SHORTCUT_SCAN_LIMIT: 96, ; 启动预热最多解析多少个桌面快捷方式
+    STARTUP_MENU_ICON_WARMUP_LIMIT: 45, ; 每个预热菜单最多提前取多少个首屏图标
+    SHFILEINFO_EXTRA_BYTES: 688, ; SHFILEINFOW 里固定字符数组部分的字节数
+    EXPLORER_RESTART_DELAY_MS: 1200, ; 切换 Explorer 设置后等待重启的时间
+    SINGLE_INSTANCE_CLOSE_WAIT_MS: 250, ; 启动时等待旧主进程退出的时间
+    SINGLE_INSTANCE_RETRY_MS: 100, ; 旧主进程释放互斥量后的重试间隔
+    SINGLE_INSTANCE_RETRY_COUNT: 10, ; 等待旧主进程释放互斥量的重试次数
+    STARTUP_WARMUP_DELAY_MS: 1000, ; 启动后延迟预热桌面读取和常用 Shell 图标缓存
+    STARTUP_ICON_WARMUP_STEP_MS: 75, ; 分段预热图标，降低启动阶段 Shell 图标 API 的瞬时压力
+    PATH_SPECIFIC_ICON_EXTS: Map(".exe", true, ".lnk", true, ".ico", true, ".url", true),
+    SHORTCUT_ICON_EXTS: Map(".lnk", true, ".url", true),
+    MAIN_MUTEX_NAME: "Local\HoverFolderExpander.Main", ; 主进程命名互斥量，替代 WMI 扫描
+    WATCHER_ARG: "--watcher", ; 启动守护进程时使用的命令行标记
+    PID_FILE: A_Temp "\HoverFolderExpander.main.pid", ; 主进程 PID 临时文件，用于避免重复运行
+    STATE_FILE: A_Temp "\HoverFolderExpander.menu.txt", ; 主进程和守护进程共享的当前菜单状态文件
+    STARTUP_SHORTCUT_NAME: "Hover Folder Expander.lnk",
+    EXPLORER_ADVANCED_REG: "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+}
 
-global Enabled := true
-global LastCandidateKey := ""
-global HoverStartedAt := 0
-global LastShownKey := ""
-global MenuShowing := false
-global ActiveMenus := []
-global CurrentPreviewPath := ""
-global CurrentMenuHandle := 0
-global CurrentMenuPosition := -1
-global LastPointerActionTick := 0
-global LastContextActionTick := 0
-global WatcherMainPid := 0
-global WatcherStateFile := ""
-global WatcherLastClosePath := ""
-global WatcherLastCloseTick := 0
-global WatcherNextHitTestTick := 0
-global IconHandleCache := Map()
-global IconPathCacheKeys := []
-global PendingShortcutIconWarmup := []
-global PendingShortcutIconWarmupKeys := Map()
-global ShortcutIconWarmupScheduled := false
-global ShortcutIconPathCache := Map()
-global ShortcutIconPathCacheKeys := []
-global ShortcutIconPathDiskCacheLoaded := false
-global ShortcutIconPathDiskCacheDirty := false
-global MenuEntryCache := Map()
-global MenuEntryCacheKeys := []
-global MenuEntryDiskCacheLoaded := false
-global MenuEntryDiskCacheDirty := false
-global DesktopResolveCache := Map()
-global DesktopResolveCacheKeys := []
-global DesktopRemoteListHwnd := 0
-global DesktopRemotePid := 0
-global DesktopRemoteProcessHandle := 0
-global DesktopRemotePtr := 0
-global DesktopRemoteSize := 0
-global LazyMenuByHandle := Map()
-global MenuPreviewByKey := Map()
-global MenuOpenOnClickByKey := Map()
-global MenuMouseHookHandle := 0
-global MenuMouseHookCallback := 0
-global MenuMouseSuppressClickUntil := 0
-global PendingMenuOpenClickPath := ""
-global PendingMenuOpenClickTick := 0
-global LastOpenPathKey := ""
-global LastOpenPathTick := 0
-global MainMutexHandle := 0
-global QuickLookExePath := ""
-global PerfStats := Map()
-global PerfFlushScheduled := false
-global STARTUP_SHORTCUT_NAME := "Hover Folder Expander.lnk"
-global EXPLORER_ADVANCED_REG := "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+global HFE_WIN := {
+    PROCESS_VM_OPERATION: 0x0008,
+    PROCESS_VM_READ: 0x0010,
+    PROCESS_VM_WRITE: 0x0020,
+    PROCESS_QUERY_LIMITED_INFORMATION: 0x1000,
+    MEM_COMMIT_RESERVE: 0x3000,
+    MEM_RELEASE: 0x8000,
+    PAGE_READWRITE: 0x04,
+    SHGFI_ICON: 0x000000100,
+    SHGFI_SMALLICON: 0x000000001,
+    SHGFI_USEFILEATTRIBUTES: 0x000000010,
+    FILE_ATTRIBUTE_DIRECTORY: 0x00000010,
+    FILE_ATTRIBUTE_NORMAL: 0x00000080
+}
+
+global HFE_STATE := {
+    Enabled: true,
+    LastCandidateKey: "",
+    HoverStartedAt: 0,
+    LastShownKey: "",
+    LastPointerActionTick: 0,
+    LastContextActionTick: 0,
+    MainMutexHandle: 0,
+    QuickLookExePath: "",
+    LastOpenPathKey: "",
+    LastOpenPathTick: 0
+}
+
+global HFE_MENU := {
+    MenuShowing: false,
+    ActiveMenus: [],
+    CurrentPreviewPath: "",
+    CurrentMenuHandle: 0,
+    CurrentMenuPosition: -1,
+    LazyMenuByHandle: Map(),
+    MenuPreviewByKey: Map(),
+    MenuOpenOnClickByKey: Map(),
+    MenuMouseHookHandle: 0,
+    MenuMouseHookCallback: 0,
+    MenuMouseSuppressClickUntil: 0,
+    PendingMenuOpenClickPath: "",
+    PendingMenuOpenClickTick: 0
+}
+
+global HFE_WATCHER := {
+    WatcherMainPid: 0,
+    WatcherStateFile: "",
+    WatcherLastClosePath: "",
+    WatcherLastCloseTick: 0,
+    WatcherNextHitTestTick: 0
+}
+
+global HFE_DESKTOP := {
+    DesktopRemoteListHwnd: 0,
+    DesktopRemotePid: 0,
+    DesktopRemoteProcessHandle: 0,
+    DesktopRemotePtr: 0,
+    DesktopRemoteSize: 0
+}
+
+global HFE_ICON := {
+    IconHandleCache: Map(),
+    IconPathCacheKeys: [],
+    PendingShortcutIconWarmup: [],
+    PendingShortcutIconWarmupKeys: Map(),
+    ShortcutIconWarmupScheduled: false
+}
+
+global HFE_CACHE := {
+    ShortcutIconPathCache: Map(),
+    ShortcutIconPathCacheKeys: [],
+    ShortcutIconPathDiskCacheLoaded: false,
+    ShortcutIconPathDiskCacheDirty: false,
+    MenuEntryCache: Map(),
+    MenuEntryCacheKeys: [],
+    MenuEntryDiskCacheLoaded: false,
+    MenuEntryDiskCacheDirty: false,
+    DesktopResolveCache: Map(),
+    DesktopResolveCacheKeys: []
+}
+
+global HFE_PERF := {
+    PERF_ENABLED: IsEnvFlagEnabled("HFE_PROFILE"), ; 设置 HFE_PROFILE=1 时启用轻量性能统计
+    PERF_FLUSH_DELAY_MS: 2500, ; 性能统计聚合写入间隔，避免频繁写日志
+    PERF_SLOW_CALL_MS: 16, ; 超过一帧预算的调用计入 slow
+    PERF_LOG_FILE: A_Temp "\HoverFolderExpander.perf.log",
+    PerfStats: Map(),
+    PerfFlushScheduled: false
+}
 
 if (IsValidateMode())
     ExitApp
@@ -133,8 +158,7 @@ StartMain()
 return
 
 IsWatcherMode() {
-    global WATCHER_ARG
-    return A_Args.Length >= 1 && A_Args[1] = WATCHER_ARG
+    return A_Args.Length >= 1 && A_Args[1] = HFE_CFG.WATCHER_ARG
 }
 
 IsValidateMode() {
@@ -147,8 +171,7 @@ IsEnvFlagEnabled(name) {
 }
 
 ProfileStart() {
-    global PERF_ENABLED
-    return PERF_ENABLED ? A_TickCount : 0
+    return HFE_PERF.PERF_ENABLED ? A_TickCount : 0
 }
 
 ProfileReturn(metric, startTick, result, detail := "") {
@@ -157,46 +180,43 @@ ProfileReturn(metric, startTick, result, detail := "") {
 }
 
 ProfileEnd(metric, startTick, detail := "") {
-    global PERF_ENABLED
 
-    if (!PERF_ENABLED || !startTick)
+    if (!HFE_PERF.PERF_ENABLED || !startTick)
         return
 
     ProfileRecord(metric, A_TickCount - startTick, detail)
 }
 
 ProfileRecord(metric, elapsedMs, detail := "") {
-    global PerfStats, PerfFlushScheduled, PERF_FLUSH_DELAY_MS, PERF_SLOW_CALL_MS
 
-    if (!PerfStats.Has(metric))
-        PerfStats[metric] := { Count: 0, Total: 0, Max: 0, Slow: 0, MaxDetail: "" }
+    if (!HFE_PERF.PerfStats.Has(metric))
+        HFE_PERF.PerfStats[metric] := { Count: 0, Total: 0, Max: 0, Slow: 0, MaxDetail: "" }
 
-    stat := PerfStats[metric]
+    stat := HFE_PERF.PerfStats[metric]
     stat.Count += 1
     stat.Total += elapsedMs
     if (elapsedMs > stat.Max) {
         stat.Max := elapsedMs
         stat.MaxDetail := detail
     }
-    if (elapsedMs >= PERF_SLOW_CALL_MS)
+    if (elapsedMs >= HFE_PERF.PERF_SLOW_CALL_MS)
         stat.Slow += 1
-    PerfStats[metric] := stat
+    HFE_PERF.PerfStats[metric] := stat
 
-    if (!PerfFlushScheduled) {
-        PerfFlushScheduled := true
-        SetTimer FlushPerformanceProfile, -PERF_FLUSH_DELAY_MS
+    if (!HFE_PERF.PerfFlushScheduled) {
+        HFE_PERF.PerfFlushScheduled := true
+        SetTimer FlushPerformanceProfile, -HFE_PERF.PERF_FLUSH_DELAY_MS
     }
 }
 
 FlushPerformanceProfile(*) {
-    global PERF_ENABLED, PERF_LOG_FILE, PerfStats, PerfFlushScheduled
 
-    PerfFlushScheduled := false
-    if (!PERF_ENABLED || PerfStats.Count = 0)
+    HFE_PERF.PerfFlushScheduled := false
+    if (!HFE_PERF.PERF_ENABLED || HFE_PERF.PerfStats.Count = 0)
         return
 
     text := FormatTime(, "yyyy-MM-dd HH:mm:ss") "`n"
-    for metric, stat in PerfStats {
+    for metric, stat in HFE_PERF.PerfStats {
         avg := stat.Count ? Round(stat.Total / stat.Count, 2) : 0
         text .= metric
             . "`tcount=" stat.Count
@@ -209,13 +229,12 @@ FlushPerformanceProfile(*) {
         text .= "`n"
     }
     text .= "`n"
-    PerfStats := Map()
+    HFE_PERF.PerfStats := Map()
 
-    try FileAppend text, PERF_LOG_FILE, "UTF-8"
+    try FileAppend text, HFE_PERF.PERF_LOG_FILE, "UTF-8"
 }
 
 StartMain() {
-    global POLL_MS, STARTUP_WARMUP_DELAY_MS
 
     EnsureSingleMainInstance()
     ClearWatcherState()
@@ -226,19 +245,18 @@ StartMain() {
     SetupTray()
     SetupPointerActionHooks()
     LaunchWatcher()
-    SetTimer WarmStartupCaches, -STARTUP_WARMUP_DELAY_MS
-    SetTimer WatchMouse, POLL_MS
+    SetTimer WarmStartupCaches, -HFE_CFG.STARTUP_WARMUP_DELAY_MS
+    SetTimer WatchMouse, HFE_CFG.POLL_MS
 }
 
 StartWatcherMode() {
-    global POLL_MS, WatcherMainPid, WatcherStateFile, STATE_FILE
 
     A_IconHidden := true
-    WatcherMainPid := A_Args.Length >= 2 ? Integer(A_Args[2]) : 0
-    WatcherStateFile := A_Args.Length >= 3 ? A_Args[3] : STATE_FILE
+    HFE_WATCHER.WatcherMainPid := A_Args.Length >= 2 ? Integer(A_Args[2]) : 0
+    HFE_WATCHER.WatcherStateFile := A_Args.Length >= 3 ? A_Args[3] : HFE_CFG.STATE_FILE
     OnExit CleanupWatcher
     SetupWatcherPointerActionHooks()
-    SetTimer WatchNativeMenuTarget, POLL_MS
+    SetTimer WatchNativeMenuTarget, HFE_CFG.POLL_MS
 }
 
 WarmStartupCaches(*) {
@@ -250,17 +268,15 @@ WarmStartupCaches(*) {
 }
 
 WarmDesktopListViewCache() {
-    global DESKTOP_REMOTE_BUFFER_BYTES
 
     listHwnd := GetDesktopListViewHwnd()
     if (!listHwnd)
         return false
 
-    return GetDesktopListViewRemoteContext(listHwnd, DESKTOP_REMOTE_BUFFER_BYTES) ? true : false
+    return GetDesktopListViewRemoteContext(listHwnd, HFE_CFG.DESKTOP_REMOTE_BUFFER_BYTES) ? true : false
 }
 
 WarmNextShellIconCacheEntry(reset := false) {
-    global STARTUP_ICON_WARMUP_STEP_MS
     static warmupItems := false
     static nextIndex := 1
 
@@ -296,11 +312,10 @@ WarmNextShellIconCacheEntry(reset := false) {
     try GetShellIconHandle(item[1], item[2])
 
     if (nextIndex <= warmupItems.Length)
-        SetTimer WarmNextShellIconCacheEntry, -STARTUP_ICON_WARMUP_STEP_MS
+        SetTimer WarmNextShellIconCacheEntry, -HFE_CFG.STARTUP_ICON_WARMUP_STEP_MS
 }
 
 WarmNextDesktopMenuCacheEntry(reset := false) {
-    global STARTUP_MENU_WARMUP_STEP_MS, MenuShowing
     static warmupPaths := false
     static nextIndex := 1
 
@@ -309,8 +324,8 @@ WarmNextDesktopMenuCacheEntry(reset := false) {
         nextIndex := 1
     }
 
-    if (MenuShowing) {
-        SetTimer WarmNextDesktopMenuCacheEntry, -STARTUP_MENU_WARMUP_STEP_MS
+    if (HFE_MENU.MenuShowing) {
+        SetTimer WarmNextDesktopMenuCacheEntry, -HFE_CFG.STARTUP_MENU_WARMUP_STEP_MS
         return
     }
 
@@ -328,11 +343,10 @@ WarmNextDesktopMenuCacheEntry(reset := false) {
     }
 
     if (nextIndex <= warmupPaths.Length)
-        SetTimer WarmNextDesktopMenuCacheEntry, -STARTUP_MENU_WARMUP_STEP_MS
+        SetTimer WarmNextDesktopMenuCacheEntry, -HFE_CFG.STARTUP_MENU_WARMUP_STEP_MS
 }
 
 GetDesktopMenuWarmupPaths() {
-    global STARTUP_MENU_WARMUP_LIMIT, STARTUP_MENU_WARMUP_SHORTCUT_SCAN_LIMIT
 
     paths := []
     seen := Map()
@@ -343,7 +357,7 @@ GetDesktopMenuWarmupPaths() {
                 if (HasHiddenOrSystemAttrib(A_LoopFileAttrib))
                     continue
                 AddUniqueMenuWarmupPath(paths, seen, A_LoopFileFullPath)
-                if (paths.Length >= STARTUP_MENU_WARMUP_LIMIT)
+                if (paths.Length >= HFE_CFG.STARTUP_MENU_WARMUP_LIMIT)
                     return paths
             }
         } catch {
@@ -353,14 +367,14 @@ GetDesktopMenuWarmupPaths() {
         try {
             Loop Files desktopDir "\*.lnk", "F" {
                 scannedShortcuts += 1
-                if (scannedShortcuts > STARTUP_MENU_WARMUP_SHORTCUT_SCAN_LIMIT)
+                if (scannedShortcuts > HFE_CFG.STARTUP_MENU_WARMUP_SHORTCUT_SCAN_LIMIT)
                     return paths
                 if (HasHiddenOrSystemAttrib(A_LoopFileAttrib))
                     continue
                 targetPath := GetShortcutTarget(A_LoopFileFullPath)
                 if (targetPath && DirExist(targetPath) && !IsHiddenOrSystem(targetPath))
                     AddUniqueMenuWarmupPath(paths, seen, targetPath)
-                if (paths.Length >= STARTUP_MENU_WARMUP_LIMIT)
+                if (paths.Length >= HFE_CFG.STARTUP_MENU_WARMUP_LIMIT)
                     return paths
             }
         } catch {
@@ -381,23 +395,22 @@ AddUniqueMenuWarmupPath(paths, seen, folderPath) {
 }
 
 WarmMenuEntryIcons(entries) {
-    global STARTUP_MENU_ICON_WARMUP_LIMIT, MenuShowing
 
     if (!entries || entries.ReadError)
         return
 
     warmed := 0
     for entry in entries.Folders {
-        if (MenuShowing)
+        if (HFE_MENU.MenuShowing)
             return
         try GetShellIconHandle(entry.Path, true)
         warmed += 1
-        if (warmed >= STARTUP_MENU_ICON_WARMUP_LIMIT)
+        if (warmed >= HFE_CFG.STARTUP_MENU_ICON_WARMUP_LIMIT)
             return
     }
 
     for entry in entries.Files {
-        if (MenuShowing)
+        if (HFE_MENU.MenuShowing)
             return
         ext := GetFileExtensionWithDot(entry.Path)
         if (IsShortcutIconExt(ext))
@@ -405,13 +418,12 @@ WarmMenuEntryIcons(entries) {
         else
             try GetShellIconHandle(entry.Path, false)
         warmed += 1
-        if (warmed >= STARTUP_MENU_ICON_WARMUP_LIMIT)
+        if (warmed >= HFE_CFG.STARTUP_MENU_ICON_WARMUP_LIMIT)
             return
     }
 }
 
 EnsureSingleMainInstance() {
-    global PID_FILE
 
     currentPid := GetOwnPid()
     if (AcquireMainMutex()) {
@@ -421,28 +433,27 @@ EnsureSingleMainInstance() {
     }
 
     oldPid := 0
-    try oldPid := Integer(Trim(FileRead(PID_FILE)))
+    try oldPid := Integer(Trim(FileRead(HFE_CFG.PID_FILE)))
     if (oldPid && oldPid != currentPid && ProcessExist(oldPid)) {
         try ProcessClose oldPid
-        Sleep SINGLE_INSTANCE_CLOSE_WAIT_MS
+        Sleep HFE_CFG.SINGLE_INSTANCE_CLOSE_WAIT_MS
     }
 
-    Loop SINGLE_INSTANCE_RETRY_COUNT {
+    Loop HFE_CFG.SINGLE_INSTANCE_RETRY_COUNT {
         if (AcquireMainMutex()) {
             WriteMainPid(currentPid)
             return
         }
-        Sleep SINGLE_INSTANCE_RETRY_MS
+        Sleep HFE_CFG.SINGLE_INSTANCE_RETRY_MS
     }
 
     ExitApp
 }
 
 ClosePreviousPidFileMainInstance(currentPid) {
-    global PID_FILE
 
     oldPid := 0
-    try oldPid := Integer(Trim(FileRead(PID_FILE)))
+    try oldPid := Integer(Trim(FileRead(HFE_CFG.PID_FILE)))
     if (!oldPid || oldPid = currentPid || !ProcessExist(oldPid))
         return
 
@@ -455,7 +466,7 @@ ClosePreviousPidFileMainInstance(currentPid) {
     }
 
     try ProcessClose oldPid
-    Sleep SINGLE_INSTANCE_CLOSE_WAIT_MS
+    Sleep HFE_CFG.SINGLE_INSTANCE_CLOSE_WAIT_MS
 }
 
 IsAutoHotkeyProcessName(procName) {
@@ -466,9 +477,8 @@ IsAutoHotkeyProcessName(procName) {
 }
 
 AcquireMainMutex() {
-    global MainMutexHandle
 
-    mutexHandle := DllCall("CreateMutexW", "Ptr", 0, "Int", true, "Str", MAIN_MUTEX_NAME, "Ptr")
+    mutexHandle := DllCall("CreateMutexW", "Ptr", 0, "Int", true, "Str", HFE_CFG.MAIN_MUTEX_NAME, "Ptr")
     if (!mutexHandle)
         ExitApp
 
@@ -477,21 +487,19 @@ AcquireMainMutex() {
         return false
     }
 
-    MainMutexHandle := mutexHandle
+    HFE_STATE.MainMutexHandle := mutexHandle
     return true
 }
 
 WriteMainPid(currentPid) {
-    global PID_FILE
 
-    try FileDelete PID_FILE
-    FileAppend currentPid, PID_FILE, "UTF-8-RAW"
+    try FileDelete HFE_CFG.PID_FILE
+    FileAppend currentPid, HFE_CFG.PID_FILE, "UTF-8-RAW"
 }
 
 LaunchWatcher() {
-    global WATCHER_ARG, STATE_FILE
 
-    command := '"' A_AhkPath '" "' A_ScriptFullPath '" ' WATCHER_ARG ' ' GetOwnPid() ' "' STATE_FILE '"'
+    command := '"' A_AhkPath '" "' A_ScriptFullPath '" ' HFE_CFG.WATCHER_ARG ' ' GetOwnPid() ' "' HFE_CFG.STATE_FILE '"'
     try Run command, , "Hide"
 }
 
@@ -500,7 +508,6 @@ GetOwnPid() {
 }
 
 CleanupMain(*) {
-    global PID_FILE, MainMutexHandle
 
     FlushMenuEntryDiskCache()
     FlushShortcutIconPathDiskCache()
@@ -509,11 +516,11 @@ CleanupMain(*) {
     CleanupDesktopListViewRemoteBuffer()
     DestroyIconHandleCache()
     FlushPerformanceProfile()
-    try FileDelete PID_FILE
-    if (MainMutexHandle) {
-        try DllCall("ReleaseMutex", "Ptr", MainMutexHandle, "Int")
-        try DllCall("CloseHandle", "Ptr", MainMutexHandle, "Int")
-        MainMutexHandle := 0
+    try FileDelete HFE_CFG.PID_FILE
+    if (HFE_STATE.MainMutexHandle) {
+        try DllCall("ReleaseMutex", "Ptr", HFE_STATE.MainMutexHandle, "Int")
+        try DllCall("CloseHandle", "Ptr", HFE_STATE.MainMutexHandle, "Int")
+        HFE_STATE.MainMutexHandle := 0
     }
 }
 
@@ -523,50 +530,49 @@ CleanupWatcher(*) {
 }
 
 WatchNativeMenuTarget() {
-    global WatcherMainPid, WatcherLastClosePath, WatcherLastCloseTick, WatcherNextHitTestTick
 
-    if (WatcherMainPid && !ProcessExist(WatcherMainPid))
+    if (HFE_WATCHER.WatcherMainPid && !ProcessExist(HFE_WATCHER.WatcherMainPid))
         ExitApp
 
     state := ReadWatcherState()
     if (!state) {
-        WatcherLastClosePath := ""
-        WatcherLastCloseTick := 0
-        WatcherNextHitTestTick := 0
+        HFE_WATCHER.WatcherLastClosePath := ""
+        HFE_WATCHER.WatcherLastCloseTick := 0
+        HFE_WATCHER.WatcherNextHitTestTick := 0
         return
     }
     rootPath := state.Path
 
     if (MouseOverNativeMenu()) {
-        WatcherLastClosePath := ""
-        WatcherLastCloseTick := 0
-        WatcherNextHitTestTick := 0
+        HFE_WATCHER.WatcherLastClosePath := ""
+        HFE_WATCHER.WatcherLastCloseTick := 0
+        HFE_WATCHER.WatcherNextHitTestTick := 0
         return
     }
 
     if (state.Rect && MouseInsideRect(state.Rect, 8)) {
-        WatcherLastClosePath := ""
-        WatcherLastCloseTick := 0
-        WatcherNextHitTestTick := 0
+        HFE_WATCHER.WatcherLastClosePath := ""
+        HFE_WATCHER.WatcherLastCloseTick := 0
+        HFE_WATCHER.WatcherNextHitTestTick := 0
         return
     }
 
-    if (WatcherNextHitTestTick && A_TickCount < WatcherNextHitTestTick)
+    if (HFE_WATCHER.WatcherNextHitTestTick && A_TickCount < HFE_WATCHER.WatcherNextHitTestTick)
         return
 
     candidate := GetDesktopFolderUnderMouse()
     if (candidate && candidate.Path = rootPath) {
-        WatcherLastClosePath := ""
-        WatcherLastCloseTick := 0
-        WatcherNextHitTestTick := 0
+        HFE_WATCHER.WatcherLastClosePath := ""
+        HFE_WATCHER.WatcherLastCloseTick := 0
+        HFE_WATCHER.WatcherNextHitTestTick := 0
         return
     }
 
     closeKey := candidate ? candidate.Path : "__outside__"
-    if (closeKey != WatcherLastClosePath || A_TickCount - WatcherLastCloseTick > WATCHER_CLOSE_REPEAT_MS) {
-        WatcherLastClosePath := closeKey
-        WatcherLastCloseTick := A_TickCount
-        WatcherNextHitTestTick := A_TickCount + WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS
+    if (closeKey != HFE_WATCHER.WatcherLastClosePath || A_TickCount - HFE_WATCHER.WatcherLastCloseTick > HFE_CFG.WATCHER_CLOSE_REPEAT_MS) {
+        HFE_WATCHER.WatcherLastClosePath := closeKey
+        HFE_WATCHER.WatcherLastCloseTick := A_TickCount
+        HFE_WATCHER.WatcherNextHitTestTick := A_TickCount + HFE_CFG.WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS
         Send "{Esc}"
     }
 }
@@ -630,32 +636,30 @@ MakeRootMenuPointAwayFromIcon(iconRect, fallbackX, fallbackY) {
 }
 
 WriteWatcherState(folderPath, rect := false) {
-    global STATE_FILE
 
     rectLine := ""
     if (rect)
         rectLine := rect.Left "|" rect.Top "|" rect.Right "|" rect.Bottom
 
     stateText := folderPath "`n" rectLine
-    tempFile := STATE_FILE "." GetOwnPid() ".tmp"
+    tempFile := HFE_CFG.STATE_FILE "." GetOwnPid() ".tmp"
     try FileDelete tempFile
     try {
         FileAppend stateText, tempFile, "UTF-16"
-        FileMove tempFile, STATE_FILE, 1
+        FileMove tempFile, HFE_CFG.STATE_FILE, 1
     } catch {
-        try FileDelete STATE_FILE
-        try FileAppend stateText, STATE_FILE, "UTF-16"
+        try FileDelete HFE_CFG.STATE_FILE
+        try FileAppend stateText, HFE_CFG.STATE_FILE, "UTF-16"
         try FileDelete tempFile
     }
 }
 
 ReadWatcherState() {
-    global WatcherStateFile
     static cachedSignature := ""
     static cachedState := false
 
     try {
-        signature := GetFileSignature(WatcherStateFile)
+        signature := GetFileSignature(HFE_WATCHER.WatcherStateFile)
         if (!signature) {
             cachedSignature := ""
             cachedState := false
@@ -664,7 +668,7 @@ ReadWatcherState() {
         if (signature = cachedSignature)
             return cachedState
 
-        text := FileRead(WatcherStateFile)
+        text := FileRead(HFE_WATCHER.WatcherStateFile)
         cachedSignature := signature
 
         lines := StrSplit(text, "`n", "`r")
@@ -711,20 +715,18 @@ GetFileSignature(path) {
 }
 
 ClearWatcherState() {
-    global STATE_FILE
 
-    try FileDelete STATE_FILE
+    try FileDelete HFE_CFG.STATE_FILE
 }
 
 WatchMouse() {
-    global Enabled, LastCandidateKey, HoverStartedAt, LastShownKey
 
-    if (!Enabled)
+    if (!HFE_STATE.Enabled)
         return
 
     if (ShouldBlockHoverForPointerAction()) {
-        LastCandidateKey := ""
-        HoverStartedAt := 0
+        HFE_STATE.LastCandidateKey := ""
+        HFE_STATE.HoverStartedAt := 0
         return
     }
 
@@ -740,18 +742,18 @@ WatchMouse() {
     }
 
     key := candidate.Path
-    if (key != LastCandidateKey) {
-        LastCandidateKey := key
-        HoverStartedAt := A_TickCount
+    if (key != HFE_STATE.LastCandidateKey) {
+        HFE_STATE.LastCandidateKey := key
+        HFE_STATE.HoverStartedAt := A_TickCount
         return
     }
 
-    if (key = LastShownKey)
+    if (key = HFE_STATE.LastShownKey)
         return
 
-    if (A_TickCount - HoverStartedAt >= HOVER_MS) {
+    if (A_TickCount - HFE_STATE.HoverStartedAt >= HFE_CFG.HOVER_MS) {
         ShowFolderMenu(candidate.Path, candidate.Rect)
-        LastShownKey := key
+        HFE_STATE.LastShownKey := key
     }
 }
 
@@ -773,28 +775,26 @@ WatcherRecordPointerAction(*) {
 }
 
 PreviewCurrentMenuItemWithQuickLook(*) {
-    global CurrentPreviewPath
 
-    if (!CurrentPreviewPath)
+    if (!HFE_MENU.CurrentPreviewPath)
         return false
 
-    PreviewPathWithQuickLook(CurrentPreviewPath)
+    PreviewPathWithQuickLook(HFE_MENU.CurrentPreviewPath)
     return true
 }
 
 PreviewPathWithQuickLook(path) {
-    global QuickLookExePath
 
     if (!FileExist(path) && !DirExist(path))
         return false
 
-    if (!QuickLookExePath)
-        QuickLookExePath := FindQuickLookExePath()
+    if (!HFE_STATE.QuickLookExePath)
+        HFE_STATE.QuickLookExePath := FindQuickLookExePath()
 
-    if (!QuickLookExePath)
+    if (!HFE_STATE.QuickLookExePath)
         return false
 
-    try Run QuoteCommandArg(QuickLookExePath) " " QuoteCommandArg(path), , "Hide"
+    try Run QuoteCommandArg(HFE_STATE.QuickLookExePath) " " QuoteCommandArg(path), , "Hide"
     return true
 }
 
@@ -839,34 +839,32 @@ QuoteCommandArg(text) {
 }
 
 RecordPointerAction(*) {
-    global LastPointerActionTick, MenuShowing
 
-    if (MenuShowing && QueueOpenFolderFromCurrentMenuClick())
+    if (HFE_MENU.MenuShowing && QueueOpenFolderFromCurrentMenuClick())
         return
 
     if (GetDesktopFolderUnderMouse())
-        LastPointerActionTick := A_TickCount
+        HFE_STATE.LastPointerActionTick := A_TickCount
 }
 
 SetupMenuMouseHook() {
-    global MenuMouseHookHandle, MenuMouseHookCallback
     static WH_MSGFILTER := -1
 
-    if (MenuMouseHookHandle)
+    if (HFE_MENU.MenuMouseHookHandle)
         return true
 
-    MenuMouseHookCallback := CallbackCreate(MenuMouseHookProc, "Fast", 3)
+    HFE_MENU.MenuMouseHookCallback := CallbackCreate(MenuMouseHookProc, "Fast", 3)
     threadId := DllCall("GetCurrentThreadId", "UInt")
-    MenuMouseHookHandle := DllCall("SetWindowsHookExW",
+    HFE_MENU.MenuMouseHookHandle := DllCall("SetWindowsHookExW",
         "Int", WH_MSGFILTER,
-        "Ptr", MenuMouseHookCallback,
+        "Ptr", HFE_MENU.MenuMouseHookCallback,
         "Ptr", 0,
         "UInt", threadId,
         "Ptr")
 
-    if (!MenuMouseHookHandle) {
-        CallbackFree(MenuMouseHookCallback)
-        MenuMouseHookCallback := 0
+    if (!HFE_MENU.MenuMouseHookHandle) {
+        CallbackFree(HFE_MENU.MenuMouseHookCallback)
+        HFE_MENU.MenuMouseHookCallback := 0
         return false
     }
 
@@ -874,23 +872,21 @@ SetupMenuMouseHook() {
 }
 
 CleanupMenuMouseHook() {
-    global MenuMouseHookHandle, MenuMouseHookCallback, MenuMouseSuppressClickUntil
 
-    if (MenuMouseHookHandle) {
-        try DllCall("UnhookWindowsHookEx", "Ptr", MenuMouseHookHandle, "Int")
-        MenuMouseHookHandle := 0
+    if (HFE_MENU.MenuMouseHookHandle) {
+        try DllCall("UnhookWindowsHookEx", "Ptr", HFE_MENU.MenuMouseHookHandle, "Int")
+        HFE_MENU.MenuMouseHookHandle := 0
     }
 
-    if (MenuMouseHookCallback) {
-        try CallbackFree(MenuMouseHookCallback)
-        MenuMouseHookCallback := 0
+    if (HFE_MENU.MenuMouseHookCallback) {
+        try CallbackFree(HFE_MENU.MenuMouseHookCallback)
+        HFE_MENU.MenuMouseHookCallback := 0
     }
 
-    MenuMouseSuppressClickUntil := 0
+    HFE_MENU.MenuMouseSuppressClickUntil := 0
 }
 
 MenuMouseHookProc(nCode, wParam, lParam) {
-    global MenuMouseHookHandle, MenuMouseSuppressClickUntil, MenuShowing
     static MSGF_MENU := 2
     static WM_LBUTTONDOWN := 0x0201
     static WM_LBUTTONUP := 0x0202
@@ -898,19 +894,19 @@ MenuMouseHookProc(nCode, wParam, lParam) {
     if (nCode = MSGF_MENU && lParam) {
         message := NumGet(lParam, A_PtrSize, "UInt")
 
-        if (message = WM_LBUTTONUP && A_TickCount <= MenuMouseSuppressClickUntil) {
-            MenuMouseSuppressClickUntil := 0
+        if (message = WM_LBUTTONUP && A_TickCount <= HFE_MENU.MenuMouseSuppressClickUntil) {
+            HFE_MENU.MenuMouseSuppressClickUntil := 0
             return 1
         }
 
-        if (MenuShowing && message = WM_LBUTTONDOWN && QueueOpenFolderFromCurrentMenuClick()) {
-            MenuMouseSuppressClickUntil := A_TickCount + MENU_MOUSE_SUPPRESS_MS
+        if (HFE_MENU.MenuShowing && message = WM_LBUTTONDOWN && QueueOpenFolderFromCurrentMenuClick()) {
+            HFE_MENU.MenuMouseSuppressClickUntil := A_TickCount + HFE_CFG.MENU_MOUSE_SUPPRESS_MS
             return 1
         }
     }
 
     return DllCall("CallNextHookEx",
-        "Ptr", MenuMouseHookHandle,
+        "Ptr", HFE_MENU.MenuMouseHookHandle,
         "Int", nCode,
         "UPtr", wParam,
         "Ptr", lParam,
@@ -927,27 +923,25 @@ QueueOpenFolderFromCurrentMenuClick() {
 }
 
 GetFolderPathFromCurrentMenuClick() {
-    global MenuShowing
 
-    if (!MenuShowing)
+    if (!HFE_MENU.MenuShowing)
         return ""
 
     return GetFolderPathFromMenuPoint()
 }
 
 QueueMenuFolderOpen(path) {
-    global PendingMenuOpenClickPath, PendingMenuOpenClickTick
 
     if (!path)
         return false
 
-    if (path = PendingMenuOpenClickPath && A_TickCount - PendingMenuOpenClickTick < MENU_OPEN_CLICK_DEBOUNCE_MS) {
+    if (path = HFE_MENU.PendingMenuOpenClickPath && A_TickCount - HFE_MENU.PendingMenuOpenClickTick < HFE_CFG.MENU_OPEN_CLICK_DEBOUNCE_MS) {
         DismissActiveMenu()
         return true
     }
 
-    PendingMenuOpenClickPath := path
-    PendingMenuOpenClickTick := A_TickCount
+    HFE_MENU.PendingMenuOpenClickPath := path
+    HFE_MENU.PendingMenuOpenClickTick := A_TickCount
     PrepareShellForegroundOpen()
     DismissActiveMenu()
     OpenPath(path)
@@ -964,14 +958,13 @@ DismissActiveMenu() {
 }
 
 GetFolderPathFromMenuPoint() {
-    global ActiveMenus, CurrentMenuHandle, CurrentMenuPosition, CurrentPreviewPath, MenuPreviewByKey
 
     pt := Buffer(8, 0)
     if (!DllCall("User32\GetCursorPos", "Ptr", pt.Ptr, "Int"))
         return ""
 
     point := NumGet(pt, 0, "Int64")
-    for menuObj in ActiveMenus {
+    for menuObj in HFE_MENU.ActiveMenus {
         hMenu := menuObj.Handle
         if (!hMenu)
             continue
@@ -981,16 +974,16 @@ GetFolderPathFromMenuPoint() {
             continue
 
         key := MenuPreviewKey("pos", hMenu, position)
-        if (!MenuPreviewByKey.Has(key))
+        if (!HFE_MENU.MenuPreviewByKey.Has(key))
             continue
 
-        path := MenuPreviewByKey[key]
+        path := HFE_MENU.MenuPreviewByKey[key]
         if (!path || !DirExist(path))
             continue
 
-        CurrentMenuHandle := hMenu
-        CurrentMenuPosition := position
-        CurrentPreviewPath := path
+        HFE_MENU.CurrentMenuHandle := hMenu
+        HFE_MENU.CurrentMenuPosition := position
+        HFE_MENU.CurrentPreviewPath := path
         return path
     }
 
@@ -998,38 +991,35 @@ GetFolderPathFromMenuPoint() {
 }
 
 MenuItemCanOpenFolderOnClick(hMenu, position) {
-    global MenuOpenOnClickByKey
 
     if (!hMenu || position < 0)
         return false
 
     key := MenuPreviewKey("pos", hMenu, position)
-    return MenuOpenOnClickByKey.Has(key) ? MenuOpenOnClickByKey[key] : false
+    return HFE_MENU.MenuOpenOnClickByKey.Has(key) ? HFE_MENU.MenuOpenOnClickByKey[key] : false
 }
 
 ShouldBlockHoverForPointerAction() {
-    global LastPointerActionTick, POINTER_BLOCK_MS
 
     if (GetKeyState("LButton", "P"))
         return true
 
-    return A_TickCount - LastPointerActionTick < POINTER_BLOCK_MS
+    return A_TickCount - HFE_STATE.LastPointerActionTick < HFE_CFG.POINTER_BLOCK_MS
 }
 
 ShouldBlockHoverForContextMenu() {
-    global LastContextActionTick, CONTEXT_BLOCK_MS
 
     if (GetKeyState("RButton", "P") || GetKeyState("AppsKey", "P")) {
-        LastContextActionTick := A_TickCount
+        HFE_STATE.LastContextActionTick := A_TickCount
         return true
     }
 
     if (GetKeyState("Shift", "P") && GetKeyState("F10", "P")) {
-        LastContextActionTick := A_TickCount
+        HFE_STATE.LastContextActionTick := A_TickCount
         return true
     }
 
-    if (A_TickCount - LastContextActionTick < CONTEXT_BLOCK_MS)
+    if (A_TickCount - HFE_STATE.LastContextActionTick < HFE_CFG.CONTEXT_BLOCK_MS)
         return true
 
     if (NativeMenuVisible())
@@ -1044,23 +1034,20 @@ NativeMenuVisible() {
 }
 
 ResetHoverState() {
-    global LastCandidateKey, HoverStartedAt, LastShownKey
 
-    LastCandidateKey := ""
-    HoverStartedAt := 0
-    LastShownKey := ""
+    HFE_STATE.LastCandidateKey := ""
+    HFE_STATE.HoverStartedAt := 0
+    HFE_STATE.LastShownKey := ""
 }
 
 ResetMenuSelectionState() {
-    global CurrentPreviewPath, CurrentMenuHandle, CurrentMenuPosition
 
-    CurrentPreviewPath := ""
-    CurrentMenuHandle := 0
-    CurrentMenuPosition := -1
+    HFE_MENU.CurrentPreviewPath := ""
+    HFE_MENU.CurrentMenuHandle := 0
+    HFE_MENU.CurrentMenuPosition := -1
 }
 
 GetDesktopFolderUnderMouse() {
-    global DESKTOP_HIT_CACHE_MS
     static lastListHwnd := 0
     static lastMouseX := ""
     static lastMouseY := ""
@@ -1081,7 +1068,7 @@ GetDesktopFolderUnderMouse() {
         && listHwnd = lastListHwnd
         && windowHwnd = lastWindowHwnd
         && controlHwnd = lastControlHwnd
-        && A_TickCount - lastTick <= DESKTOP_HIT_CACHE_MS
+        && A_TickCount - lastTick <= HFE_CFG.DESKTOP_HIT_CACHE_MS
         && IsSameDesktopHit(mouseX, mouseY, lastMouseX, lastMouseY, lastResult))
 
     if (canUseCachedHit) {
@@ -1257,7 +1244,7 @@ GetDesktopItemName(listHwnd, itemIndex) {
     static LVIF_TEXT := 0x0001
 
     lvItemSize := GetLvItemStructBytes()
-    textBytes := DESKTOP_LVITEM_TEXT_CHARS * 2
+    textBytes := HFE_CFG.DESKTOP_LVITEM_TEXT_CHARS * 2
     requiredSize := lvItemSize + textBytes
     ctx := GetDesktopListViewRemoteContext(listHwnd, requiredSize)
     if (!ctx)
@@ -1268,7 +1255,7 @@ GetDesktopItemName(listHwnd, itemIndex) {
     NumPut("Int", itemIndex, request, 4)
     NumPut("Int", 0, request, 8)
     NumPut("Ptr", ctx.RemotePtr + lvItemSize, request, GetLvItemTextPtrOffset())
-    NumPut("Int", DESKTOP_LVITEM_TEXT_CHARS, request, GetLvItemTextMaxOffset())
+    NumPut("Int", HFE_CFG.DESKTOP_LVITEM_TEXT_CHARS, request, GetLvItemTextMaxOffset())
 
     bytesDone := 0
     if (!DllCall("WriteProcessMemory", "Ptr", ctx.Process, "Ptr", ctx.RemotePtr, "Ptr", request.Ptr, "UPtr", request.Size, "UPtr*", &bytesDone))
@@ -1282,7 +1269,7 @@ GetDesktopItemName(listHwnd, itemIndex) {
     if (!DllCall("ReadProcessMemory", "Ptr", ctx.Process, "Ptr", ctx.RemotePtr + lvItemSize, "Ptr", textBuffer.Ptr, "UPtr", textBuffer.Size, "UPtr*", &bytesDone))
         return ""
 
-    return StrGet(textBuffer.Ptr, DESKTOP_LVITEM_TEXT_CHARS, "UTF-16")
+    return StrGet(textBuffer.Ptr, HFE_CFG.DESKTOP_LVITEM_TEXT_CHARS, "UTF-16")
 }
 
 GetLvItemTextPtrOffset() {
@@ -1316,56 +1303,54 @@ SendListViewStructMessage(listHwnd, msg, wParam, localBuffer, &result) {
 }
 
 GetDesktopListViewRemoteContext(listHwnd, requiredSize) {
-    global DesktopRemoteListHwnd, DesktopRemotePid, DesktopRemoteProcessHandle, DesktopRemotePtr, DesktopRemoteSize
 
     pid := 0
     DllCall("GetWindowThreadProcessId", "Ptr", listHwnd, "UInt*", &pid)
     if (!pid)
         return false
 
-    if (DesktopRemoteListHwnd = listHwnd
-        && DesktopRemotePid = pid
-        && DesktopRemoteProcessHandle
-        && DesktopRemotePtr
-        && DesktopRemoteSize >= requiredSize) {
-        return { Process: DesktopRemoteProcessHandle, RemotePtr: DesktopRemotePtr, Size: DesktopRemoteSize }
+    if (HFE_DESKTOP.DesktopRemoteListHwnd = listHwnd
+        && HFE_DESKTOP.DesktopRemotePid = pid
+        && HFE_DESKTOP.DesktopRemoteProcessHandle
+        && HFE_DESKTOP.DesktopRemotePtr
+        && HFE_DESKTOP.DesktopRemoteSize >= requiredSize) {
+        return { Process: HFE_DESKTOP.DesktopRemoteProcessHandle, RemotePtr: HFE_DESKTOP.DesktopRemotePtr, Size: HFE_DESKTOP.DesktopRemoteSize }
     }
 
     CleanupDesktopListViewRemoteBuffer()
 
-    desiredAccess := PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_LIMITED_INFORMATION
+    desiredAccess := HFE_WIN.PROCESS_VM_OPERATION | HFE_WIN.PROCESS_VM_READ | HFE_WIN.PROCESS_VM_WRITE | HFE_WIN.PROCESS_QUERY_LIMITED_INFORMATION
     processHandle := DllCall("OpenProcess", "UInt", desiredAccess, "Int", false, "UInt", pid, "Ptr")
     if (!processHandle)
         return false
 
-    remoteSize := Max(requiredSize, DESKTOP_REMOTE_BUFFER_BYTES)
-    remotePtr := DllCall("VirtualAllocEx", "Ptr", processHandle, "Ptr", 0, "UPtr", remoteSize, "UInt", MEM_COMMIT_RESERVE, "UInt", PAGE_READWRITE, "Ptr")
+    remoteSize := Max(requiredSize, HFE_CFG.DESKTOP_REMOTE_BUFFER_BYTES)
+    remotePtr := DllCall("VirtualAllocEx", "Ptr", processHandle, "Ptr", 0, "UPtr", remoteSize, "UInt", HFE_WIN.MEM_COMMIT_RESERVE, "UInt", HFE_WIN.PAGE_READWRITE, "Ptr")
     if (!remotePtr) {
         DllCall("CloseHandle", "Ptr", processHandle, "Int")
         return false
     }
 
-    DesktopRemoteListHwnd := listHwnd
-    DesktopRemotePid := pid
-    DesktopRemoteProcessHandle := processHandle
-    DesktopRemotePtr := remotePtr
-    DesktopRemoteSize := remoteSize
-    return { Process: DesktopRemoteProcessHandle, RemotePtr: DesktopRemotePtr, Size: DesktopRemoteSize }
+    HFE_DESKTOP.DesktopRemoteListHwnd := listHwnd
+    HFE_DESKTOP.DesktopRemotePid := pid
+    HFE_DESKTOP.DesktopRemoteProcessHandle := processHandle
+    HFE_DESKTOP.DesktopRemotePtr := remotePtr
+    HFE_DESKTOP.DesktopRemoteSize := remoteSize
+    return { Process: HFE_DESKTOP.DesktopRemoteProcessHandle, RemotePtr: HFE_DESKTOP.DesktopRemotePtr, Size: HFE_DESKTOP.DesktopRemoteSize }
 }
 
 CleanupDesktopListViewRemoteBuffer(*) {
-    global DesktopRemoteListHwnd, DesktopRemotePid, DesktopRemoteProcessHandle, DesktopRemotePtr, DesktopRemoteSize
 
-    if (DesktopRemotePtr && DesktopRemoteProcessHandle)
-        try DllCall("VirtualFreeEx", "Ptr", DesktopRemoteProcessHandle, "Ptr", DesktopRemotePtr, "UPtr", 0, "UInt", MEM_RELEASE, "Int")
-    if (DesktopRemoteProcessHandle)
-        try DllCall("CloseHandle", "Ptr", DesktopRemoteProcessHandle, "Int")
+    if (HFE_DESKTOP.DesktopRemotePtr && HFE_DESKTOP.DesktopRemoteProcessHandle)
+        try DllCall("VirtualFreeEx", "Ptr", HFE_DESKTOP.DesktopRemoteProcessHandle, "Ptr", HFE_DESKTOP.DesktopRemotePtr, "UPtr", 0, "UInt", HFE_WIN.MEM_RELEASE, "Int")
+    if (HFE_DESKTOP.DesktopRemoteProcessHandle)
+        try DllCall("CloseHandle", "Ptr", HFE_DESKTOP.DesktopRemoteProcessHandle, "Int")
 
-    DesktopRemoteListHwnd := 0
-    DesktopRemotePid := 0
-    DesktopRemoteProcessHandle := 0
-    DesktopRemotePtr := 0
-    DesktopRemoteSize := 0
+    HFE_DESKTOP.DesktopRemoteListHwnd := 0
+    HFE_DESKTOP.DesktopRemotePid := 0
+    HFE_DESKTOP.DesktopRemoteProcessHandle := 0
+    HFE_DESKTOP.DesktopRemotePtr := 0
+    HFE_DESKTOP.DesktopRemoteSize := 0
 }
 
 ResolveDesktopFolder(itemName) {
@@ -1410,14 +1395,13 @@ GetDesktopResolveCacheKey(itemName) {
 }
 
 GetDesktopResolveScopeSignature() {
-    global DESKTOP_SCOPE_SIGNATURE_CACHE_MS
     static cachedSignature := ""
     static cachedTick := 0
     static cachedDesktop := ""
     static cachedCommon := ""
 
     if (cachedTick
-        && A_TickCount - cachedTick <= DESKTOP_SCOPE_SIGNATURE_CACHE_MS
+        && A_TickCount - cachedTick <= HFE_CFG.DESKTOP_SCOPE_SIGNATURE_CACHE_MS
         && cachedDesktop = A_Desktop
         && cachedCommon = A_DesktopCommon) {
         return cachedSignature
@@ -1435,14 +1419,13 @@ GetDesktopResolveScopeSignature() {
 }
 
 TryGetDesktopResolveCache(cacheKey, &result) {
-    global DESKTOP_RESOLVE_CACHE_TTL_MS, DesktopResolveCache
 
     result := false
-    if (!cacheKey || !DesktopResolveCache.Has(cacheKey))
+    if (!cacheKey || !HFE_CACHE.DesktopResolveCache.Has(cacheKey))
         return false
 
-    cached := DesktopResolveCache[cacheKey]
-    if (A_TickCount - cached.Tick > DESKTOP_RESOLVE_CACHE_TTL_MS)
+    cached := HFE_CACHE.DesktopResolveCache[cacheKey]
+    if (A_TickCount - cached.Tick > HFE_CFG.DESKTOP_RESOLVE_CACHE_TTL_MS)
         return false
 
     cached.Tick := A_TickCount
@@ -1451,15 +1434,14 @@ TryGetDesktopResolveCache(cacheKey, &result) {
 }
 
 RememberDesktopResolveCache(cacheKey, result) {
-    global DESKTOP_RESOLVE_CACHE_LIMIT, DesktopResolveCache, DesktopResolveCacheKeys
 
     if (!cacheKey)
         return
 
-    if (!DesktopResolveCache.Has(cacheKey))
-        DesktopResolveCacheKeys.Push(cacheKey)
+    if (!HFE_CACHE.DesktopResolveCache.Has(cacheKey))
+        HFE_CACHE.DesktopResolveCacheKeys.Push(cacheKey)
 
-    DesktopResolveCache[cacheKey] := { Tick: A_TickCount, Result: CloneDesktopResolveResult(result) }
+    HFE_CACHE.DesktopResolveCache[cacheKey] := { Tick: A_TickCount, Result: CloneDesktopResolveResult(result) }
     TrimDesktopResolveCache()
 }
 
@@ -1471,9 +1453,8 @@ CloneDesktopResolveResult(result) {
 }
 
 TrimDesktopResolveCache() {
-    global DESKTOP_RESOLVE_CACHE_LIMIT, DesktopResolveCache, DesktopResolveCacheKeys
 
-    TrimCacheToLimit(DesktopResolveCacheKeys, DesktopResolveCache, DESKTOP_RESOLVE_CACHE_LIMIT)
+    TrimCacheToLimit(HFE_CACHE.DesktopResolveCacheKeys, HFE_CACHE.DesktopResolveCache, HFE_CFG.DESKTOP_RESOLVE_CACHE_LIMIT)
 }
 
 TrimCacheToLimit(cacheKeys, cacheMap, limit) {
@@ -1513,19 +1494,18 @@ GetShortcutTarget(linkPath) {
 }
 
 ShowFolderMenu(folderPath, iconRect := false) {
-    global MenuShowing, ActiveMenus, LazyMenuByHandle, MenuPreviewByKey, MenuOpenOnClickByKey
 
-    if (MenuShowing || !folderPath || !DirExist(folderPath))
+    if (HFE_MENU.MenuShowing || !folderPath || !DirExist(folderPath))
         return
 
     profileTick := ProfileStart()
     visibleTick := 0
-    MenuShowing := true
+    HFE_MENU.MenuShowing := true
     ResetMenuSelectionState()
-    ActiveMenus := []
-    LazyMenuByHandle := Map()
-    MenuPreviewByKey := Map()
-    MenuOpenOnClickByKey := Map()
+    HFE_MENU.ActiveMenus := []
+    HFE_MENU.LazyMenuByHandle := Map()
+    HFE_MENU.MenuPreviewByKey := Map()
+    HFE_MENU.MenuOpenOnClickByKey := Map()
 
     try {
         rootMenu := CreateFolderMenu(folderPath, 1, true)
@@ -1546,13 +1526,13 @@ ShowFolderMenu(folderPath, iconRect := false) {
         ; Explorer/menu state may change while building; finally performs all cleanup.
     } finally {
         CleanupMenuMouseHook()
-        ActiveMenus := []
-        LazyMenuByHandle := Map()
-        MenuPreviewByKey := Map()
-        MenuOpenOnClickByKey := Map()
+        HFE_MENU.ActiveMenus := []
+        HFE_MENU.LazyMenuByHandle := Map()
+        HFE_MENU.MenuPreviewByKey := Map()
+        HFE_MENU.MenuOpenOnClickByKey := Map()
         ResetMenuSelectionState()
         TrimPathIconCache()
-        MenuShowing := false
+        HFE_MENU.MenuShowing := false
         ClearWatcherState()
         if (profileTick)
             ProfileEnd("menu.create", profileTick, folderPath)
@@ -1562,10 +1542,9 @@ ShowFolderMenu(folderPath, iconRect := false) {
 }
 
 CreateFolderMenu(folderPath, depth, populateNow := false, page := 1) {
-    global ActiveMenus
 
     folderMenu := Menu()
-    ActiveMenus.Push(folderMenu)
+    HFE_MENU.ActiveMenus.Push(folderMenu)
 
     if (populateNow)
         PopulateFolderMenu(folderMenu, folderPath, depth, page)
@@ -1576,33 +1555,30 @@ CreateFolderMenu(folderPath, depth, populateNow := false, page := 1) {
 }
 
 AddLazyMenuPlaceholder(folderMenu, folderPath, depth, page := 1) {
-    global LazyMenuByHandle
 
     loadingLabel := MenuText("loading")
     folderMenu.Add(loadingLabel, NoOpCallback)
     folderMenu.Disable(loadingLabel)
-    LazyMenuByHandle[folderMenu.Handle] := { Menu: folderMenu, Path: folderPath, Depth: depth, Page: page, Populated: false }
+    HFE_MENU.LazyMenuByHandle[folderMenu.Handle] := { Menu: folderMenu, Path: folderPath, Depth: depth, Page: page, Populated: false }
 }
 
 HandleInitMenuPopup(wParam, lParam, msg, hwnd) {
-    global LazyMenuByHandle
 
     hMenu := wParam
-    if (!LazyMenuByHandle.Has(hMenu))
+    if (!HFE_MENU.LazyMenuByHandle.Has(hMenu))
         return
 
-    info := LazyMenuByHandle[hMenu]
+    info := HFE_MENU.LazyMenuByHandle[hMenu]
     if (info.Populated)
         return
 
     info.Menu.Delete()
     PopulateFolderMenu(info.Menu, info.Path, info.Depth, info.Page)
     info.Populated := true
-    LazyMenuByHandle[hMenu] := info
+    HFE_MENU.LazyMenuByHandle[hMenu] := info
 }
 
 PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
-    global MAX_DEPTH, MAX_ITEMS_PER_MENU
 
     profileTick := ProfileStart()
     openLabel := MenuText("openFolder")
@@ -1616,10 +1592,10 @@ PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
     }
 
     totalItems := entries.Folders.Length + entries.Files.Length
-    totalPages := Max(1, Ceil(totalItems / MAX_ITEMS_PER_MENU))
+    totalPages := Max(1, Ceil(totalItems / HFE_CFG.MAX_ITEMS_PER_MENU))
     page := Min(Max(page, 1), totalPages)
-    pageStart := (page - 1) * MAX_ITEMS_PER_MENU + 1
-    pageEnd := Min(totalItems, pageStart + MAX_ITEMS_PER_MENU - 1)
+    pageStart := (page - 1) * HFE_CFG.MAX_ITEMS_PER_MENU + 1
+    pageEnd := Min(totalItems, pageStart + HFE_CFG.MAX_ITEMS_PER_MENU - 1)
 
     if (totalPages > 1) {
         AddDisabledItem(folderMenu, MenuText("page", page, totalPages))
@@ -1637,7 +1613,7 @@ PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
         label := EscapeMenuText(entry.Name)
 
         if (isFolder) {
-            if (depth < MAX_DEPTH) {
+            if (depth < HFE_CFG.MAX_DEPTH) {
                 submenu := CreateFolderMenu(entry.Path, depth + 1)
                 AddPathMenuItem(folderMenu, label, submenu, entry.Path, true, true)
             } else {
@@ -1670,24 +1646,23 @@ AddPathMenuItem(folderMenu, label, action, itemPath, isFolder, openOnClick := fa
 }
 
 RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick := false) {
-    global MenuPreviewByKey, MenuOpenOnClickByKey
 
     hMenu := folderMenu.Handle
     if (!hMenu || position < 0)
         return
 
     posKey := MenuPreviewKey("pos", hMenu, position)
-    MenuPreviewByKey[posKey] := itemPath
-    MenuOpenOnClickByKey[posKey] := openOnClick
+    HFE_MENU.MenuPreviewByKey[posKey] := itemPath
+    HFE_MENU.MenuOpenOnClickByKey[posKey] := openOnClick
 
     itemId := DllCall("GetMenuItemID", "Ptr", hMenu, "Int", position, "UInt")
     if (itemId != 0xFFFFFFFF) {
         idKey := MenuPreviewKey("id", hMenu, itemId)
         shortIdKey := MenuPreviewKey("id", hMenu, itemId & 0xFFFF)
-        MenuPreviewByKey[idKey] := itemPath
-        MenuPreviewByKey[shortIdKey] := itemPath
-        MenuOpenOnClickByKey[idKey] := openOnClick
-        MenuOpenOnClickByKey[shortIdKey] := openOnClick
+        HFE_MENU.MenuPreviewByKey[idKey] := itemPath
+        HFE_MENU.MenuPreviewByKey[shortIdKey] := itemPath
+        HFE_MENU.MenuOpenOnClickByKey[idKey] := openOnClick
+        HFE_MENU.MenuOpenOnClickByKey[shortIdKey] := openOnClick
     }
 }
 
@@ -1696,11 +1671,10 @@ MenuPreviewKey(kind, hMenu, value) {
 }
 
 HandleMenuSelect(wParam, lParam, msg, hwnd) {
-    global MenuShowing, CurrentPreviewPath, CurrentMenuHandle, CurrentMenuPosition, MenuPreviewByKey
     static MF_POPUP := 0x0010
     static MF_SEPARATOR := 0x0800
 
-    if (!MenuShowing)
+    if (!HFE_MENU.MenuShowing)
         return
 
     if (!lParam) {
@@ -1716,24 +1690,23 @@ HandleMenuSelect(wParam, lParam, msg, hwnd) {
 
     itemValue := wParam & 0xFFFF
     keyKind := (flags & MF_POPUP) ? "pos" : "id"
-    CurrentMenuHandle := lParam
-    CurrentMenuPosition := (flags & MF_POPUP) ? itemValue : GetMenuPositionByItemId(lParam, itemValue)
+    HFE_MENU.CurrentMenuHandle := lParam
+    HFE_MENU.CurrentMenuPosition := (flags & MF_POPUP) ? itemValue : GetMenuPositionByItemId(lParam, itemValue)
     key := MenuPreviewKey(keyKind, lParam, itemValue)
-    if (MenuPreviewByKey.Has(key)) {
-        CurrentPreviewPath := MenuPreviewByKey[key]
+    if (HFE_MENU.MenuPreviewByKey.Has(key)) {
+        HFE_MENU.CurrentPreviewPath := HFE_MENU.MenuPreviewByKey[key]
         return
     }
 
     fallbackKey := MenuPreviewKey("pos", lParam, itemValue)
-    CurrentPreviewPath := MenuPreviewByKey.Has(fallbackKey) ? MenuPreviewByKey[fallbackKey] : ""
+    HFE_MENU.CurrentPreviewPath := HFE_MENU.MenuPreviewByKey.Has(fallbackKey) ? HFE_MENU.MenuPreviewByKey[fallbackKey] : ""
 }
 
 HandleMenuChar(wParam, lParam, msg, hwnd) {
-    global MenuShowing, CurrentMenuHandle, CurrentMenuPosition
     static VK_SPACE := 0x20
     static MNC_SELECT := 3
 
-    if (!MenuShowing)
+    if (!HFE_MENU.MenuShowing)
         return
 
     charCode := wParam & 0xFFFF
@@ -1741,8 +1714,8 @@ HandleMenuChar(wParam, lParam, msg, hwnd) {
         return
 
     position := TryUpdatePreviewPathFromMenuPoint(lParam, hwnd)
-    if (position < 0 && lParam = CurrentMenuHandle)
-        position := CurrentMenuPosition
+    if (position < 0 && lParam = HFE_MENU.CurrentMenuHandle)
+        position := HFE_MENU.CurrentMenuPosition
 
     PreviewCurrentMenuItemWithQuickLook()
     if (position < 0)
@@ -1752,7 +1725,6 @@ HandleMenuChar(wParam, lParam, msg, hwnd) {
 }
 
 TryUpdatePreviewPathFromMenuPoint(hMenu, hwnd) {
-    global CurrentPreviewPath, CurrentMenuHandle, CurrentMenuPosition, MenuPreviewByKey
 
     if (!hMenu)
         return -1
@@ -1765,13 +1737,13 @@ TryUpdatePreviewPathFromMenuPoint(hMenu, hwnd) {
     if (position < 0)
         return -1
 
-    CurrentMenuHandle := hMenu
-    CurrentMenuPosition := position
+    HFE_MENU.CurrentMenuHandle := hMenu
+    HFE_MENU.CurrentMenuPosition := position
     key := MenuPreviewKey("pos", hMenu, position)
-    if (MenuPreviewByKey.Has(key))
-        CurrentPreviewPath := MenuPreviewByKey[key]
+    if (HFE_MENU.MenuPreviewByKey.Has(key))
+        HFE_MENU.CurrentPreviewPath := HFE_MENU.MenuPreviewByKey[key]
     else
-        CurrentPreviewPath := ""
+        HFE_MENU.CurrentPreviewPath := ""
 
     return position
 }
@@ -1792,7 +1764,6 @@ GetMenuPositionByItemId(hMenu, itemId) {
 }
 
 CollectMenuEntries(folderPath) {
-    global MenuEntryCache
 
     profileTick := ProfileStart()
     EnsureMenuEntryDiskCacheLoaded()
@@ -1800,8 +1771,8 @@ CollectMenuEntries(folderPath) {
     baseSignature := GetFileSignature(folderPath)
     scanned := ReadMenuEntriesWithSignature(folderPath)
     signature := BuildMenuEntrySignature(baseSignature, scanned.ContentSignature)
-    if (signature && MenuEntryCache.Has(cacheKey)) {
-        cached := MenuEntryCache[cacheKey]
+    if (signature && HFE_CACHE.MenuEntryCache.Has(cacheKey)) {
+        cached := HFE_CACHE.MenuEntryCache[cacheKey]
         if (cached.Signature = signature)
             return ProfileReturn("menu.collect", profileTick, cached.Entries, "hit")
     }
@@ -1887,36 +1858,32 @@ RememberMenuEntries(cacheKey, signature, entries) {
 }
 
 RememberMenuEntriesInMemory(cacheKey, signature, entries) {
-    global MenuEntryCache, MenuEntryCacheKeys
 
     if (!cacheKey)
         return
 
-    if (!MenuEntryCache.Has(cacheKey))
-        MenuEntryCacheKeys.Push(cacheKey)
+    if (!HFE_CACHE.MenuEntryCache.Has(cacheKey))
+        HFE_CACHE.MenuEntryCacheKeys.Push(cacheKey)
 
-    MenuEntryCache[cacheKey] := { Signature: signature, Entries: entries }
+    HFE_CACHE.MenuEntryCache[cacheKey] := { Signature: signature, Entries: entries }
     TrimMenuEntryCache()
 }
 
 TrimMenuEntryCache() {
-    global MENU_ENTRY_CACHE_LIMIT, MenuEntryCache, MenuEntryCacheKeys
 
-    TrimCacheToLimit(MenuEntryCacheKeys, MenuEntryCache, MENU_ENTRY_CACHE_LIMIT)
+    TrimCacheToLimit(HFE_CACHE.MenuEntryCacheKeys, HFE_CACHE.MenuEntryCache, HFE_CFG.MENU_ENTRY_CACHE_LIMIT)
 }
 
 EnsureMenuEntryDiskCacheLoaded() {
-    global MenuEntryDiskCacheLoaded
 
-    if (MenuEntryDiskCacheLoaded)
+    if (HFE_CACHE.MenuEntryDiskCacheLoaded)
         return
 
-    MenuEntryDiskCacheLoaded := true
+    HFE_CACHE.MenuEntryDiskCacheLoaded := true
     LoadMenuEntryDiskCache()
 }
 
 LoadMenuEntryDiskCache() {
-    global MENU_ENTRY_DISK_CACHE_VERSION
 
     cacheFile := GetMenuEntryDiskCachePath()
     if (!FileExist(cacheFile))
@@ -1935,7 +1902,7 @@ LoadMenuEntryDiskCache() {
         line := A_LoopField
         if (A_Index = 1) {
             line := StrReplace(line, Chr(0xFEFF))
-            if (line != MENU_ENTRY_DISK_CACHE_VERSION)
+            if (line != HFE_CFG.MENU_ENTRY_DISK_CACHE_VERSION)
                 return
             continue
         }
@@ -1982,28 +1949,26 @@ RememberLoadedMenuEntryCacheRecord(cacheKey, signature, entries) {
 }
 
 ScheduleMenuEntryDiskCacheFlush() {
-    global MenuEntryDiskCacheDirty, MENU_ENTRY_DISK_CACHE_WRITE_DELAY_MS
 
-    MenuEntryDiskCacheDirty := true
-    SetTimer FlushMenuEntryDiskCache, -MENU_ENTRY_DISK_CACHE_WRITE_DELAY_MS
+    HFE_CACHE.MenuEntryDiskCacheDirty := true
+    SetTimer FlushMenuEntryDiskCache, -HFE_CFG.MENU_ENTRY_DISK_CACHE_WRITE_DELAY_MS
 }
 
 FlushMenuEntryDiskCache(*) {
-    global MenuEntryDiskCacheDirty, MenuEntryCache, MenuEntryCacheKeys, MENU_ENTRY_DISK_CACHE_VERSION
 
-    if (!MenuEntryDiskCacheDirty)
+    if (!HFE_CACHE.MenuEntryDiskCacheDirty)
         return
 
     cacheDir := GetMenuEntryDiskCacheDir()
     cacheFile := GetMenuEntryDiskCachePath()
     try DirCreate cacheDir
 
-    cacheText := MENU_ENTRY_DISK_CACHE_VERSION "`n"
-    for cacheKey in MenuEntryCacheKeys {
-        if (!MenuEntryCache.Has(cacheKey))
+    cacheText := HFE_CFG.MENU_ENTRY_DISK_CACHE_VERSION "`n"
+    for cacheKey in HFE_CACHE.MenuEntryCacheKeys {
+        if (!HFE_CACHE.MenuEntryCache.Has(cacheKey))
             continue
 
-        cached := MenuEntryCache[cacheKey]
+        cached := HFE_CACHE.MenuEntryCache[cacheKey]
         if (!cached.HasOwnProp("Entries") || !cached.HasOwnProp("Signature") || !cached.Signature)
             continue
         if (cached.Entries.ReadError)
@@ -2018,7 +1983,7 @@ FlushMenuEntryDiskCache(*) {
     }
 
     if (WriteAtomicCacheFile(cacheFile, cacheText))
-        MenuEntryDiskCacheDirty := false
+        HFE_CACHE.MenuEntryDiskCacheDirty := false
 }
 
 WriteAtomicCacheFile(cacheFile, content, encoding := "UTF-8-RAW") {
@@ -2107,21 +2072,19 @@ EscapeMenuText(text) {
 }
 
 SetMenuItemShellIcon(folderMenu, itemName, itemPath, isFolder) {
-    global MENU_ICON_SIZE
 
     hIcon := GetMenuShellIconHandle(itemPath, isFolder)
     if (!hIcon)
         return
 
     try {
-        folderMenu.SetIcon(itemName, "HICON:*" hIcon, , MENU_ICON_SIZE)
+        folderMenu.SetIcon(itemName, "HICON:*" hIcon, , HFE_CFG.MENU_ICON_SIZE)
     } catch {
         ; Icons are cosmetic; keep the menu item usable when SetIcon fails.
     }
 }
 
 GetMenuShellIconHandle(itemPath, isFolder) {
-    global IconHandleCache
 
     profileTick := ProfileStart()
     if (isFolder)
@@ -2132,25 +2095,23 @@ GetMenuShellIconHandle(itemPath, isFolder) {
         return ProfileReturn("icon.menu", profileTick, GetShellIconHandle(itemPath, isFolder), ext ? ext : "file")
 
     cacheKey := GetPathShellIconCacheKey(itemPath)
-    if (IconHandleCache.Has(cacheKey))
-        return ProfileReturn("icon.menu", profileTick, IconHandleCache[cacheKey], "shortcut_hit")
+    if (HFE_ICON.IconHandleCache.Has(cacheKey))
+        return ProfileReturn("icon.menu", profileTick, HFE_ICON.IconHandleCache[cacheKey], "shortcut_hit")
 
     QueueShortcutIconWarmup(itemPath)
     return ProfileReturn("icon.menu", profileTick, GetGenericShellIconHandle(ext), "shortcut_generic")
 }
 
 GetShellIconHandle(itemPath, isFolder) {
-    global IconHandleCache, SHGFI_ICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES
-    global FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL
 
     profileTick := ProfileStart()
     cacheKey := GetShellIconCacheKey(itemPath, isFolder)
-    if (IconHandleCache.Has(cacheKey))
-        return ProfileReturn("icon.shell", profileTick, IconHandleCache[cacheKey], "hit")
+    if (HFE_ICON.IconHandleCache.Has(cacheKey))
+        return ProfileReturn("icon.shell", profileTick, HFE_ICON.IconHandleCache[cacheKey], "hit")
 
-    flags := SHGFI_ICON | SHGFI_SMALLICON
+    flags := HFE_WIN.SHGFI_ICON | HFE_WIN.SHGFI_SMALLICON
     if (isFolder) {
-        hIcon := TryGetShellIconHandle("Folder", FILE_ATTRIBUTE_DIRECTORY, flags | SHGFI_USEFILEATTRIBUTES)
+        hIcon := TryGetShellIconHandle("Folder", HFE_WIN.FILE_ATTRIBUTE_DIRECTORY, flags | HFE_WIN.SHGFI_USEFILEATTRIBUTES)
         return ProfileReturn("icon.shell", profileTick, RememberShellIconHandle(cacheKey, hIcon), "folder")
     }
 
@@ -2161,7 +2122,7 @@ GetShellIconHandle(itemPath, isFolder) {
     }
 
     if (ext) {
-        hIcon := TryGetShellIconHandle(ext, FILE_ATTRIBUTE_NORMAL, flags | SHGFI_USEFILEATTRIBUTES)
+        hIcon := TryGetShellIconHandle(ext, HFE_WIN.FILE_ATTRIBUTE_NORMAL, flags | HFE_WIN.SHGFI_USEFILEATTRIBUTES)
         return ProfileReturn("icon.shell", profileTick, RememberShellIconHandle(cacheKey, hIcon), "ext:" ext)
     }
 
@@ -2169,7 +2130,6 @@ GetShellIconHandle(itemPath, isFolder) {
 }
 
 GetGenericShellIconHandle(ext) {
-    global IconHandleCache, SHGFI_ICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, FILE_ATTRIBUTE_NORMAL
 
     profileTick := ProfileStart()
     ext := StrLower(ext)
@@ -2177,35 +2137,32 @@ GetGenericShellIconHandle(ext) {
         return ProfileReturn("icon.generic", profileTick, 0, "none")
 
     cacheKey := "ext:" ext
-    if (IconHandleCache.Has(cacheKey))
-        return ProfileReturn("icon.generic", profileTick, IconHandleCache[cacheKey], "hit")
+    if (HFE_ICON.IconHandleCache.Has(cacheKey))
+        return ProfileReturn("icon.generic", profileTick, HFE_ICON.IconHandleCache[cacheKey], "hit")
 
-    flags := SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES
-    hIcon := TryGetShellIconHandle(ext, FILE_ATTRIBUTE_NORMAL, flags)
+    flags := HFE_WIN.SHGFI_ICON | HFE_WIN.SHGFI_SMALLICON | HFE_WIN.SHGFI_USEFILEATTRIBUTES
+    hIcon := TryGetShellIconHandle(ext, HFE_WIN.FILE_ATTRIBUTE_NORMAL, flags)
     return ProfileReturn("icon.generic", profileTick, RememberShellIconHandle(cacheKey, hIcon), ext)
 }
 
 RememberShellIconHandle(cacheKey, hIcon) {
-    global IconHandleCache, IconPathCacheKeys
 
     if (!hIcon)
         return 0
 
-    IconHandleCache[cacheKey] := hIcon
+    HFE_ICON.IconHandleCache[cacheKey] := hIcon
     if (SubStr(cacheKey, 1, 5) = "path:")
-        IconPathCacheKeys.Push(cacheKey)
+        HFE_ICON.IconPathCacheKeys.Push(cacheKey)
 
     return hIcon
 }
 
 ShouldUsePathSpecificIcon(ext) {
-    global PATH_SPECIFIC_ICON_EXTS
-    return PATH_SPECIFIC_ICON_EXTS.Has(StrLower(ext))
+    return HFE_CFG.PATH_SPECIFIC_ICON_EXTS.Has(StrLower(ext))
 }
 
 IsShortcutIconExt(ext) {
-    global SHORTCUT_ICON_EXTS
-    return SHORTCUT_ICON_EXTS.Has(StrLower(ext))
+    return HFE_CFG.SHORTCUT_ICON_EXTS.Has(StrLower(ext))
 }
 
 GetPathShellIconCacheKey(itemPath) {
@@ -2213,68 +2170,63 @@ GetPathShellIconCacheKey(itemPath) {
 }
 
 QueueShortcutIconWarmup(itemPath, rememberPath := true) {
-    global IconHandleCache, PendingShortcutIconWarmup, PendingShortcutIconWarmupKeys, ShortcutIconWarmupScheduled
-    global MENU_SHORTCUT_ICON_WARMUP_STEP_MS, MENU_SHORTCUT_ICON_WARMUP_QUEUE_LIMIT
 
     cacheKey := GetPathShellIconCacheKey(itemPath)
     if (rememberPath)
         RememberShortcutIconPath(itemPath)
 
-    if (!cacheKey || IconHandleCache.Has(cacheKey) || PendingShortcutIconWarmupKeys.Has(cacheKey))
+    if (!cacheKey || HFE_ICON.IconHandleCache.Has(cacheKey) || HFE_ICON.PendingShortcutIconWarmupKeys.Has(cacheKey))
         return
 
-    while (PendingShortcutIconWarmup.Length >= MENU_SHORTCUT_ICON_WARMUP_QUEUE_LIMIT) {
-        dropped := PendingShortcutIconWarmup.RemoveAt(1)
-        if (PendingShortcutIconWarmupKeys.Has(dropped.Key))
-            PendingShortcutIconWarmupKeys.Delete(dropped.Key)
+    while (HFE_ICON.PendingShortcutIconWarmup.Length >= HFE_CFG.MENU_SHORTCUT_ICON_WARMUP_QUEUE_LIMIT) {
+        dropped := HFE_ICON.PendingShortcutIconWarmup.RemoveAt(1)
+        if (HFE_ICON.PendingShortcutIconWarmupKeys.Has(dropped.Key))
+            HFE_ICON.PendingShortcutIconWarmupKeys.Delete(dropped.Key)
     }
 
-    PendingShortcutIconWarmup.Push({ Key: cacheKey, Path: itemPath })
-    PendingShortcutIconWarmupKeys[cacheKey] := true
+    HFE_ICON.PendingShortcutIconWarmup.Push({ Key: cacheKey, Path: itemPath })
+    HFE_ICON.PendingShortcutIconWarmupKeys[cacheKey] := true
 
-    if (!ShortcutIconWarmupScheduled) {
-        ShortcutIconWarmupScheduled := true
-        SetTimer WarmNextShortcutIconCacheEntry, -MENU_SHORTCUT_ICON_WARMUP_STEP_MS
+    if (!HFE_ICON.ShortcutIconWarmupScheduled) {
+        HFE_ICON.ShortcutIconWarmupScheduled := true
+        SetTimer WarmNextShortcutIconCacheEntry, -HFE_CFG.MENU_SHORTCUT_ICON_WARMUP_STEP_MS
     }
 }
 
 WarmNextShortcutIconCacheEntry(*) {
-    global PendingShortcutIconWarmup, PendingShortcutIconWarmupKeys, ShortcutIconWarmupScheduled
-    global MENU_SHORTCUT_ICON_WARMUP_STEP_MS, MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS, MenuShowing
 
-    if (MenuShowing) {
-        SetTimer WarmNextShortcutIconCacheEntry, -MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS
+    if (HFE_MENU.MenuShowing) {
+        SetTimer WarmNextShortcutIconCacheEntry, -HFE_CFG.MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS
         return
     }
 
-    if (!PendingShortcutIconWarmup.Length) {
-        ShortcutIconWarmupScheduled := false
+    if (!HFE_ICON.PendingShortcutIconWarmup.Length) {
+        HFE_ICON.ShortcutIconWarmupScheduled := false
         return
     }
 
-    item := PendingShortcutIconWarmup.RemoveAt(1)
-    if (PendingShortcutIconWarmupKeys.Has(item.Key))
-        PendingShortcutIconWarmupKeys.Delete(item.Key)
+    item := HFE_ICON.PendingShortcutIconWarmup.RemoveAt(1)
+    if (HFE_ICON.PendingShortcutIconWarmupKeys.Has(item.Key))
+        HFE_ICON.PendingShortcutIconWarmupKeys.Delete(item.Key)
 
     try GetShellIconHandle(item.Path, false)
 
-    if (PendingShortcutIconWarmup.Length) {
-        SetTimer WarmNextShortcutIconCacheEntry, -MENU_SHORTCUT_ICON_WARMUP_STEP_MS
+    if (HFE_ICON.PendingShortcutIconWarmup.Length) {
+        SetTimer WarmNextShortcutIconCacheEntry, -HFE_CFG.MENU_SHORTCUT_ICON_WARMUP_STEP_MS
     } else {
-        ShortcutIconWarmupScheduled := false
+        HFE_ICON.ShortcutIconWarmupScheduled := false
     }
 }
 
 QueueCachedShortcutIconWarmups() {
-    global ShortcutIconPathCache, ShortcutIconPathCacheKeys
 
     EnsureShortcutIconPathDiskCacheLoaded()
 
-    for cacheKey in ShortcutIconPathCacheKeys {
-        if (!ShortcutIconPathCache.Has(cacheKey))
+    for cacheKey in HFE_CACHE.ShortcutIconPathCacheKeys {
+        if (!HFE_CACHE.ShortcutIconPathCache.Has(cacheKey))
             continue
 
-        path := ShortcutIconPathCache[cacheKey].Path
+        path := HFE_CACHE.ShortcutIconPathCache[cacheKey].Path
         if (!IsShortcutIconPath(path))
             continue
 
@@ -2292,29 +2244,27 @@ RememberShortcutIconPath(path) {
 }
 
 RememberShortcutIconPathInMemory(path) {
-    global ShortcutIconPathCache, ShortcutIconPathCacheKeys
 
     cacheKey := GetShortcutIconPathCacheKey(path)
     if (!cacheKey)
         return false
 
     changed := false
-    if (!ShortcutIconPathCache.Has(cacheKey)) {
-        ShortcutIconPathCacheKeys.Push(cacheKey)
+    if (!HFE_CACHE.ShortcutIconPathCache.Has(cacheKey)) {
+        HFE_CACHE.ShortcutIconPathCacheKeys.Push(cacheKey)
         changed := true
-    } else if (ShortcutIconPathCache[cacheKey].Path != path) {
+    } else if (HFE_CACHE.ShortcutIconPathCache[cacheKey].Path != path) {
         changed := true
     }
 
-    ShortcutIconPathCache[cacheKey] := { Path: path }
+    HFE_CACHE.ShortcutIconPathCache[cacheKey] := { Path: path }
     TrimShortcutIconPathCache()
     return changed
 }
 
 TrimShortcutIconPathCache() {
-    global SHORTCUT_ICON_PATH_CACHE_LIMIT, ShortcutIconPathCache, ShortcutIconPathCacheKeys
 
-    TrimCacheToLimit(ShortcutIconPathCacheKeys, ShortcutIconPathCache, SHORTCUT_ICON_PATH_CACHE_LIMIT)
+    TrimCacheToLimit(HFE_CACHE.ShortcutIconPathCacheKeys, HFE_CACHE.ShortcutIconPathCache, HFE_CFG.SHORTCUT_ICON_PATH_CACHE_LIMIT)
 }
 
 GetShortcutIconPathCacheKey(path) {
@@ -2327,17 +2277,15 @@ IsShortcutIconPath(path) {
 }
 
 EnsureShortcutIconPathDiskCacheLoaded() {
-    global ShortcutIconPathDiskCacheLoaded
 
-    if (ShortcutIconPathDiskCacheLoaded)
+    if (HFE_CACHE.ShortcutIconPathDiskCacheLoaded)
         return
 
-    ShortcutIconPathDiskCacheLoaded := true
+    HFE_CACHE.ShortcutIconPathDiskCacheLoaded := true
     LoadShortcutIconPathDiskCache()
 }
 
 LoadShortcutIconPathDiskCache() {
-    global SHORTCUT_ICON_PATH_CACHE_VERSION
 
     cacheFile := GetShortcutIconPathDiskCachePath()
     if (!FileExist(cacheFile))
@@ -2354,7 +2302,7 @@ LoadShortcutIconPathDiskCache() {
         line := A_LoopField
         if (A_Index = 1) {
             line := StrReplace(line, Chr(0xFEFF))
-            if (line != SHORTCUT_ICON_PATH_CACHE_VERSION)
+            if (line != HFE_CFG.SHORTCUT_ICON_PATH_CACHE_VERSION)
                 return
             continue
         }
@@ -2380,28 +2328,26 @@ LoadShortcutIconPathDiskCache() {
 }
 
 ScheduleShortcutIconPathDiskCacheFlush() {
-    global ShortcutIconPathDiskCacheDirty, SHORTCUT_ICON_PATH_CACHE_WRITE_DELAY_MS
 
-    ShortcutIconPathDiskCacheDirty := true
-    SetTimer FlushShortcutIconPathDiskCache, -SHORTCUT_ICON_PATH_CACHE_WRITE_DELAY_MS
+    HFE_CACHE.ShortcutIconPathDiskCacheDirty := true
+    SetTimer FlushShortcutIconPathDiskCache, -HFE_CFG.SHORTCUT_ICON_PATH_CACHE_WRITE_DELAY_MS
 }
 
 FlushShortcutIconPathDiskCache(*) {
-    global ShortcutIconPathDiskCacheDirty, ShortcutIconPathCache, ShortcutIconPathCacheKeys, SHORTCUT_ICON_PATH_CACHE_VERSION
 
-    if (!ShortcutIconPathDiskCacheDirty)
+    if (!HFE_CACHE.ShortcutIconPathDiskCacheDirty)
         return
 
     cacheDir := GetMenuEntryDiskCacheDir()
     cacheFile := GetShortcutIconPathDiskCachePath()
     try DirCreate cacheDir
 
-    cacheText := SHORTCUT_ICON_PATH_CACHE_VERSION "`n"
-    for cacheKey in ShortcutIconPathCacheKeys {
-        if (!ShortcutIconPathCache.Has(cacheKey))
+    cacheText := HFE_CFG.SHORTCUT_ICON_PATH_CACHE_VERSION "`n"
+    for cacheKey in HFE_CACHE.ShortcutIconPathCacheKeys {
+        if (!HFE_CACHE.ShortcutIconPathCache.Has(cacheKey))
             continue
 
-        path := ShortcutIconPathCache[cacheKey].Path
+        path := HFE_CACHE.ShortcutIconPathCache[cacheKey].Path
         if (!IsShortcutIconPath(path))
             continue
 
@@ -2409,7 +2355,7 @@ FlushShortcutIconPathDiskCache(*) {
     }
 
     if (WriteAtomicCacheFile(cacheFile, cacheText))
-        ShortcutIconPathDiskCacheDirty := false
+        HFE_CACHE.ShortcutIconPathDiskCacheDirty := false
 }
 
 GetShortcutIconPathDiskCachePath() {
@@ -2431,32 +2377,30 @@ GetShellIconCacheKey(itemPath, isFolder) {
 }
 
 DestroyIconHandleCache() {
-    global IconHandleCache, IconPathCacheKeys
 
-    for cacheKey, hIcon in IconHandleCache {
+    for cacheKey, hIcon in HFE_ICON.IconHandleCache {
         try DllCall("DestroyIcon", "Ptr", hIcon)
     }
-    IconHandleCache := Map()
-    IconPathCacheKeys := []
+    HFE_ICON.IconHandleCache := Map()
+    HFE_ICON.IconPathCacheKeys := []
 }
 
 TrimPathIconCache() {
-    global ICON_PATH_CACHE_LIMIT, IconHandleCache, IconPathCacheKeys
 
-    while (IconPathCacheKeys.Length > ICON_PATH_CACHE_LIMIT) {
-        cacheKey := IconPathCacheKeys.RemoveAt(1)
-        if (!IconHandleCache.Has(cacheKey))
+    while (HFE_ICON.IconPathCacheKeys.Length > HFE_CFG.ICON_PATH_CACHE_LIMIT) {
+        cacheKey := HFE_ICON.IconPathCacheKeys.RemoveAt(1)
+        if (!HFE_ICON.IconHandleCache.Has(cacheKey))
             continue
 
-        hIcon := IconHandleCache[cacheKey]
-        IconHandleCache.Delete(cacheKey)
+        hIcon := HFE_ICON.IconHandleCache[cacheKey]
+        HFE_ICON.IconHandleCache.Delete(cacheKey)
         try DllCall("DestroyIcon", "Ptr", hIcon)
     }
 }
 
 TryGetShellIconHandle(itemPath, attributes, flags) {
     profileTick := ProfileStart()
-    shFileInfo := Buffer(A_PtrSize + SHFILEINFO_EXTRA_BYTES, 0)
+    shFileInfo := Buffer(A_PtrSize + HFE_CFG.SHFILEINFO_EXTRA_BYTES, 0)
     result := DllCall("Shell32\SHGetFileInfoW",
         "Str", itemPath,
         "UInt", attributes,
@@ -2497,7 +2441,6 @@ OpenRegisteredMenuPath(itemName := "", itemPos := 0, menuObj := 0) {
 }
 
 GetRegisteredMenuPathFromCallback(itemPos, menuObj) {
-    global CurrentMenuHandle, CurrentMenuPosition, CurrentPreviewPath, MenuPreviewByKey
 
     if (menuObj && itemPos) {
         try {
@@ -2509,22 +2452,22 @@ GetRegisteredMenuPathFromCallback(itemPos, menuObj) {
         if (hMenu) {
             zeroBasedPosition := itemPos - 1
             key := MenuPreviewKey("pos", hMenu, zeroBasedPosition)
-            if (MenuPreviewByKey.Has(key))
-                return MenuPreviewByKey[key]
+            if (HFE_MENU.MenuPreviewByKey.Has(key))
+                return HFE_MENU.MenuPreviewByKey[key]
 
             fallbackKey := MenuPreviewKey("pos", hMenu, itemPos)
-            if (MenuPreviewByKey.Has(fallbackKey))
-                return MenuPreviewByKey[fallbackKey]
+            if (HFE_MENU.MenuPreviewByKey.Has(fallbackKey))
+                return HFE_MENU.MenuPreviewByKey[fallbackKey]
         }
     }
 
-    if (CurrentMenuHandle && CurrentMenuPosition >= 0) {
-        key := MenuPreviewKey("pos", CurrentMenuHandle, CurrentMenuPosition)
-        if (MenuPreviewByKey.Has(key))
-            return MenuPreviewByKey[key]
+    if (HFE_MENU.CurrentMenuHandle && HFE_MENU.CurrentMenuPosition >= 0) {
+        key := MenuPreviewKey("pos", HFE_MENU.CurrentMenuHandle, HFE_MENU.CurrentMenuPosition)
+        if (HFE_MENU.MenuPreviewByKey.Has(key))
+            return HFE_MENU.MenuPreviewByKey[key]
     }
 
-    return CurrentPreviewPath
+    return HFE_MENU.CurrentPreviewPath
 }
 
 OpenPath(path) {
@@ -2559,7 +2502,6 @@ ShellExecuteOpen(target) {
 }
 
 ShouldSuppressDuplicateOpen(path) {
-    global LastOpenPathKey, LastOpenPathTick, OPEN_PATH_DEBOUNCE_MS
 
     if (!path)
         return true
@@ -2568,11 +2510,11 @@ ShouldSuppressDuplicateOpen(path) {
     if (!pathKey)
         pathKey := path
 
-    if (pathKey = LastOpenPathKey && A_TickCount - LastOpenPathTick < OPEN_PATH_DEBOUNCE_MS)
+    if (pathKey = HFE_STATE.LastOpenPathKey && A_TickCount - HFE_STATE.LastOpenPathTick < HFE_CFG.OPEN_PATH_DEBOUNCE_MS)
         return true
 
-    LastOpenPathKey := pathKey
-    LastOpenPathTick := A_TickCount
+    HFE_STATE.LastOpenPathKey := pathKey
+    HFE_STATE.LastOpenPathTick := A_TickCount
     return false
 }
 
@@ -2654,21 +2596,19 @@ SetupTray() {
 }
 
 ToggleEnabled(*) {
-    global Enabled, LastCandidateKey, HoverStartedAt, LastShownKey
 
-    Enabled := !Enabled
-    LastCandidateKey := ""
-    HoverStartedAt := 0
-    LastShownKey := ""
+    HFE_STATE.Enabled := !HFE_STATE.Enabled
+    HFE_STATE.LastCandidateKey := ""
+    HFE_STATE.HoverStartedAt := 0
+    HFE_STATE.LastShownKey := ""
     ClearWatcherState()
 
     UpdateEnabledTrayCheck()
 }
 
 UpdateEnabledTrayCheck() {
-    global Enabled
 
-    if (Enabled)
+    if (HFE_STATE.Enabled)
         A_TrayMenu.Check(TrayText("enabled"))
     else
         A_TrayMenu.Uncheck(TrayText("enabled"))
@@ -2679,7 +2619,7 @@ TrayText(key) {
 
     switch key {
         case "enabled":
-            return chinese ? "启用" : "Enabled"
+            return chinese ? "启用" : "HFE_STATE.Enabled"
         case "startup":
             return chinese ? "开机自启" : "Start with Windows"
         case "infotips":
@@ -2726,10 +2666,9 @@ IsChineseSystemLanguage() {
 }
 
 OpenMenuEntryCacheFile(*) {
-    global MenuEntryDiskCacheDirty
 
     EnsureMenuEntryDiskCacheLoaded()
-    MenuEntryDiskCacheDirty := true
+    HFE_CACHE.MenuEntryDiskCacheDirty := true
     FlushMenuEntryDiskCache()
     cacheFile := EnsureMenuEntryDiskCacheFile()
     if (cacheFile)
@@ -2737,14 +2676,13 @@ OpenMenuEntryCacheFile(*) {
 }
 
 EnsureMenuEntryDiskCacheFile() {
-    global MENU_ENTRY_DISK_CACHE_VERSION
 
     cacheDir := GetMenuEntryDiskCacheDir()
     cacheFile := GetMenuEntryDiskCachePath()
     try DirCreate cacheDir
 
     if (!FileExist(cacheFile)) {
-        try FileAppend MENU_ENTRY_DISK_CACHE_VERSION "`n", cacheFile, "UTF-8-RAW"
+        try FileAppend HFE_CFG.MENU_ENTRY_DISK_CACHE_VERSION "`n", cacheFile, "UTF-8-RAW"
     }
 
     return cacheFile
@@ -2758,14 +2696,13 @@ OpenShortcutIconPathCacheFile(*) {
 }
 
 EnsureShortcutIconPathCacheFile() {
-    global SHORTCUT_ICON_PATH_CACHE_VERSION
 
     cacheDir := GetMenuEntryDiskCacheDir()
     cacheFile := GetShortcutIconPathDiskCachePath()
     try DirCreate cacheDir
 
     if (!FileExist(cacheFile)) {
-        try FileAppend SHORTCUT_ICON_PATH_CACHE_VERSION "`n", cacheFile, "UTF-8-RAW"
+        try FileAppend HFE_CFG.SHORTCUT_ICON_PATH_CACHE_VERSION "`n", cacheFile, "UTF-8-RAW"
     }
 
     return cacheFile
@@ -2829,9 +2766,8 @@ CreateStartupShortcut(linkPath) {
 }
 
 GetStartupShortcutPath() {
-    global STARTUP_SHORTCUT_NAME
 
-    return A_Startup "\" STARTUP_SHORTCUT_NAME
+    return A_Startup "\" HFE_CFG.STARTUP_SHORTCUT_NAME
 }
 
 UpdateStartWithWindowsTrayCheck() {
@@ -2849,16 +2785,14 @@ ToggleExplorerInfoTips(*) {
 }
 
 ExplorerInfoTipsEnabled() {
-    global EXPLORER_ADVANCED_REG
 
-    try return RegRead(EXPLORER_ADVANCED_REG, "ShowInfoTip", 1) != 0
+    try return RegRead(HFE_CFG.EXPLORER_ADVANCED_REG, "ShowInfoTip", 1) != 0
     return true
 }
 
 SetExplorerInfoTips(enabled) {
-    global EXPLORER_ADVANCED_REG
 
-    try RegWrite enabled ? 1 : 0, "REG_DWORD", EXPLORER_ADVANCED_REG, "ShowInfoTip"
+    try RegWrite enabled ? 1 : 0, "REG_DWORD", HFE_CFG.EXPLORER_ADVANCED_REG, "ShowInfoTip"
 }
 
 UpdateExplorerInfoTipsTrayCheck() {
@@ -2870,6 +2804,6 @@ UpdateExplorerInfoTipsTrayCheck() {
 
 RestartExplorer() {
     try ProcessClose "explorer.exe"
-    Sleep EXPLORER_RESTART_DELAY_MS
+    Sleep HFE_CFG.EXPLORER_RESTART_DELAY_MS
     try Run "explorer.exe"
 }
