@@ -1876,33 +1876,6 @@ ReadMenuEntriesWithSignature(folderPath) {
     return { Entries: entries, ContentSignature: contentSignature }
 }
 
-ReadMenuEntries(folderPath) {
-    profileTick := ProfileStart()
-    folders := []
-    files := []
-    readError := false
-
-    try {
-        Loop Files folderPath "\*", "D" {
-            if (HasHiddenOrSystemAttrib(A_LoopFileAttrib))
-                continue
-            folders.Push({ Name: A_LoopFileName, Path: A_LoopFileFullPath })
-        }
-
-        Loop Files folderPath "\*", "F" {
-            if (HasHiddenOrSystemAttrib(A_LoopFileAttrib))
-                continue
-            files.Push({ Name: A_LoopFileName, Path: A_LoopFileFullPath })
-        }
-    } catch {
-        readError := true
-    }
-
-    SortEntriesByName(folders)
-    SortEntriesByName(files)
-    return ProfileReturn("menu.read", profileTick, { Folders: folders, Files: files, ReadError: readError }, readError ? "read_error" : "")
-}
-
 GetMenuEntryCacheKey(folderPath) {
     cacheKey := NormalizePathForCompare(folderPath)
     return cacheKey ? cacheKey : folderPath
