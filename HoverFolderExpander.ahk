@@ -2120,6 +2120,13 @@ GetMenuShellIconHandle(itemPath, isFolder) {
     if (HFE_ICON.IconHandleCache.Has(cacheKey))
         return ProfileReturn("icon.menu", profileTick, HFE_ICON.IconHandleCache[cacheKey], "shortcut_hit")
 
+    if (ShouldResolveShortcutIconImmediately(itemPath)) {
+        RememberShortcutIconPath(itemPath)
+        hIcon := GetShellIconHandle(itemPath, false)
+        if (hIcon)
+            return ProfileReturn("icon.menu", profileTick, hIcon, "shortcut_direct")
+    }
+
     QueueShortcutIconWarmup(itemPath)
     return ProfileReturn("icon.menu", profileTick, GetGenericShellIconHandle(ext), "shortcut_generic")
 }
@@ -2185,6 +2192,24 @@ ShouldUsePathSpecificIcon(ext) {
 
 IsShortcutIconExt(ext) {
     return HFE_CFG.SHORTCUT_ICON_EXTS.Has(StrLower(ext))
+}
+
+; Codex 这类应用模型快捷方式没有普通 TargetPath，同步取一次真实 Shell 图标避免显示通用 .lnk 图标。
+ShouldResolveShortcutIconImmediately(itemPath) {
+    static directIconByPath := Map()
+
+    if (StrLower(GetFileExtensionWithDot(itemPath)) != ".lnk")
+        return false
+
+    cacheKey := GetShortcutIconPathCacheKey(itemPath)
+    if (!cacheKey)
+        return false
+    if (directIconByPath.Has(cacheKey))
+        return directIconByPath[cacheKey]
+
+    targetPath := GetShortcutTarget(itemPath)
+    directIconByPath[cacheKey] := !targetPath
+    return directIconByPath[cacheKey]
 }
 
 GetPathShellIconCacheKey(itemPath) {
