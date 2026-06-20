@@ -51,26 +51,6 @@ global HFE_CFG := {
     OPEN_FOREGROUND_RETRY_MS: 120,
     OPEN_FOREGROUND_TIMEOUT_MS: 5000,
     MENU_CHAR_BUFFER_MS: 900,
-    SEARCH_SCAN_LIMIT: 5000,
-    SEARCH_RESULT_LIMIT: 200,
-    SEARCH_SCAN_DIRS_PER_STEP: 4,
-    SEARCH_SCAN_STEP_MS: 20,
-    SEARCH_QUERY_DELAY_MS: 120,
-    SEARCH_EVERYTHING_TIMEOUT_MS: 6000,
-    SEARCH_WINDOW_DEFAULT_W: 980,
-    SEARCH_WINDOW_DEFAULT_H: 640,
-    SEARCH_WINDOW_MIN_W: 720,
-    SEARCH_WINDOW_MIN_H: 420,
-    SEARCH_WINDOW_MARGIN: 12,
-    SEARCH_WINDOW_FOOTER_H: 38,
-    SEARCH_OPEN_BUTTON_W: 110,
-    SEARCH_OPEN_BUTTON_H: 28,
-    EVERYTHING_ES_EXE: A_ScriptDir "\vendor\everything-es\es.exe",
-    EVERYTHING_ES_FALLBACK_EXE: "E:\TOOL\Everything 1.5a\es.exe",
-    EVERYTHING_EXE: "E:\TOOL\Everything 1.5a\Everything.exe",
-    EVERYTHING_START_WAIT_MS: 8000,
-    EVERYTHING_START_RETRY_MS: 300,
-    EVERYTHING_INSTANCE_NAME: "1.5a",
     PATH_SPECIFIC_ICON_EXTS: Map(".exe", true, ".lnk", true, ".ico", true, ".url", true),
     SHORTCUT_ICON_EXTS: Map(".lnk", true, ".url", true),
     MAIN_MUTEX_NAME: "Local\HoverFolderExpander.Main",
@@ -182,26 +162,6 @@ global HFE_OPEN := {
     PendingForegroundUntilTick: 0
 }
 
-global HFE_SEARCH := {
-    Gui: 0,
-    Edit: 0,
-    ListView: 0,
-    StatusText: 0,
-    OpenButton: 0,
-    LayoutReady: false,
-    ListWidth: 0,
-    RootPath: "",
-    PendingRootPath: "",
-    LastSearchError: "",
-    Items: [],
-    PendingDirs: [],
-    ScannedCount: 0,
-    Finished: false,
-    Active: false,
-    SearchBackend: "",
-    RowPathByIndex: Map()
-}
-
 global HFE_PERF := {
     PERF_ENABLED: IsEnvFlagEnabled("HFE_PROFILE"),
     PERF_FLUSH_DELAY_MS: 2500,
@@ -214,7 +174,6 @@ global HFE_PERF := {
 #Include src\startup.ahk
 #Include src\desktop.ahk
 #Include src\menu.ahk
-#Include src\search.ahk
 #Include src\cache.ahk
 #Include src\shell.ahk
 #Include src\tray.ahk

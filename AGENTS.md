@@ -41,7 +41,7 @@ The poll loop (`WatchMouse`) hit-tests the desktop ListView, resolves the icon n
 
 While a menu is shown, a **low-level mouse hook** (`SetupMenuMouseHook` / `MenuMouseHookProc`) drives folder-open-on-click, click-suppression (`MENU_MOUSE_SUPPRESS_MS`), QuickLook preview-on-hover (`TryUpdatePreviewPathFromMenuPoint`), and hover-triggered submenu behavior. `HFE_MENU` tracks `hMenu`/position → real path maps (`MenuPreviewByKey`, `MenuOpenOnClickByKey`, `LazyMenuByHandle`) since AHK menu callbacks only give back names/positions, not paths.
 
-`MAX_ITEMS_PER_MENU` triggers pagination via `Next page` items (`AddPageNavigationItem`); `MAX_DEPTH` caps cascade depth. Each folder menu also exposes a search item, and `WM_MENUCHAR` handles QuickLook, slash-to-search, and buffered quick-jump matching for the active menu page.
+`MAX_ITEMS_PER_MENU` triggers pagination via `Next page` items (`AddPageNavigationItem`); `MAX_DEPTH` caps cascade depth. `WM_MENUCHAR` handles QuickLook and buffered quick-jump matching for the active menu page.
 
 ### Module layout
 
@@ -49,8 +49,7 @@ While a menu is shown, a **low-level mouse hook** (`SetupMenuMouseHook` / `MenuM
 
 - `src\startup.ahk`: process startup, watcher mode, single instance, warmup, profiling helpers.
 - `src\desktop.ahk`: desktop ListView discovery, cross-process ListView reads, desktop path resolution.
-- `src\menu.ahk`: menu construction/lifecycle, lazy submenus, menu hooks, quick jump, search launch.
-- `src\search.ahk`: recursive search GUI and segmented directory scanning.
+- `src\menu.ahk`: menu construction/lifecycle, lazy submenus, menu hooks, quick jump.
 - `src\cache.ahk`: menu-entry and shortcut-icon path disk caches.
 - `src\shell.ahk`: QuickLook detection/preview, ShellExecute/opening, foreground activation, shell icon helpers, path utilities.
 - `src\tray.ahk`: tray menu setup, toggles, startup shortcut, QuickLook status item.
@@ -72,7 +71,7 @@ To avoid a stutter on first hover, `WarmStartupCaches` (fired `STARTUP_WARMUP_DE
 
 ## Code conventions
 
-- **Global state is grouped into context objects** (`HFE_CFG`, `HFE_WIN`, `HFE_STATE`, `HFE_MENU`, `HFE_WATCHER`, `HFE_DESKTOP`, `HFE_ICON`, `HFE_CACHE`, `HFE_OPEN`, `HFE_SEARCH`, `HFE_PERF`) declared at the top. This is deliberate: it avoids scattered `global` declarations inside functions. Add new runtime state to the relevant object rather than introducing bare globals.
+- **Global state is grouped into context objects** (`HFE_CFG`, `HFE_WIN`, `HFE_STATE`, `HFE_MENU`, `HFE_WATCHER`, `HFE_DESKTOP`, `HFE_ICON`, `HFE_CACHE`, `HFE_OPEN`, `HFE_PERF`) declared at the top. This is deliberate: it avoids scattered `global` declarations inside functions. Add new runtime state to the relevant object rather than introducing bare globals.
 - **All tunable parameters and magic numbers live in `HFE_CFG`** (timings, limits, paths, version strings) and **all Win32 constants in `HFE_WIN`**. Do not inline new magic numbers at `DllCall` sites — add them to the relevant context object.
 - **Keep code comments sparse and in English if needed.** Do not reintroduce Chinese code comments. `TrayText`/`MenuText` select English vs. Chinese via `IsChineseSystemLanguage()`, so user-facing Chinese UI text is still fine.
 - **Hot paths must stay cheap.** The poll loop runs every `POLL_MS` (100ms). Guard expensive work behind the various TTL/throttle constants and the caches; use the `Profile*` helpers (which are no-ops when `HFE_PROFILE` is off) rather than ad-hoc logging.

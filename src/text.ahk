@@ -41,56 +41,6 @@ MenuText(key, params*) {
             return chinese ? "空" : "Empty"
         case "loading":
             return chinese ? "正在加载..." : "Loading..."
-        case "search":
-            return chinese ? "搜索..." : "Search..."
-        case "searchTitle":
-            return chinese ? "Hover Folder 搜索" : "Hover Folder Search"
-        case "searchName":
-            return chinese ? "名称" : "Name"
-        case "searchType":
-            return chinese ? "类型" : "Type"
-        case "searchRelativePath":
-            return chinese ? "相对路径" : "Relative path"
-        case "searchOpen":
-            return chinese ? "打开" : "Open"
-        case "searchFolder":
-            return chinese ? "文件夹" : "Folder"
-        case "searchFile":
-            return chinese ? "文件" : "File"
-        case "searchStatus":
-            return chinese ? "显示 " params[1] " 项，已扫描 " params[2] " 项" : params[1] " shown, " params[2] " scanned"
-        case "searchStatusEverything":
-            return chinese ? "显示 " params[1] " 项，Everything 返回 " params[2] " 项" : params[1] " shown, " params[2] " from Everything"
-        case "searchStatusLimit":
-            return chinese ? "，已到上限" : ", limit reached"
-        case "searchStatusScanning":
-            return chinese ? "，正在扫描..." : ", scanning..."
-        case "searchStatusComplete":
-            return chinese ? "，完成" : ", complete"
-        case "searchStatusSearching":
-            return chinese ? "，Everything 查询中..." : ", querying Everything..."
-        case "searchStatusStartingEverything":
-            return chinese ? "，正在启动 Everything..." : ", starting Everything..."
-        case "searchStatusFallback":
-            detail := params.Length >= 1 && params[1] ? "（" params[1] "）" : ""
-            return chinese ? "，Everything 不可用，使用兜底扫描..." detail : ", Everything unavailable, fallback scanning..." detail
-        case "searchStatusEverythingFailed":
-            detail := params.Length >= 1 && params[1] ? "（" params[1] "）" : ""
-            return chinese ? "，Everything 查询失败" detail : ", Everything query failed" detail
-        case "searchErrorEsMissing":
-            return chinese ? "未找到 es.exe" : "es.exe not found"
-        case "searchErrorEverythingExeMissing":
-            return chinese ? "未找到 Everything.exe" : "Everything.exe not found"
-        case "searchErrorEverythingStartFailed":
-            return chinese ? "Everything 启动失败" : "Everything start failed"
-        case "searchErrorIpcNotFound":
-            return chinese ? "Everything IPC 未找到" : "Everything IPC not found"
-        case "searchErrorExitCode":
-            return chinese ? "ES 退出码 " params[1] : "ES exit code " params[1]
-        case "searchErrorNoOutput":
-            return chinese ? "ES 未生成结果文件" : "ES did not write output"
-        case "searchErrorRunFailed":
-            return chinese ? "ES 启动失败" : "ES launch failed"
     }
 
     return key

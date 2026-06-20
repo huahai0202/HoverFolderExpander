@@ -327,10 +327,6 @@ HandleInitMenuPopup(wParam, lParam, msg, hwnd) {
 PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
 
     profileTick := ProfileStart()
-    searchLabel := MenuText("search")
-    folderMenu.Add(searchLabel, OpenSearchFromMenuCallback.Bind(folderPath))
-    folderMenu.Add()
-
     openLabel := MenuText("openFolder")
     AddPathMenuItem(folderMenu, openLabel, OpenRegisteredMenuPath, folderPath, true)
     folderMenu.Add()
@@ -461,7 +457,6 @@ HandleMenuSelect(wParam, lParam, msg, hwnd) {
 
 HandleMenuChar(wParam, lParam, msg, hwnd) {
     static VK_SPACE := 0x20
-    static VK_SLASH := 0x2F
     static MNC_IGNORE := 0
     static MNC_SELECT := 3
 
@@ -478,12 +473,6 @@ HandleMenuChar(wParam, lParam, msg, hwnd) {
         if (position < 0)
             position := 0
 
-        return (MNC_SELECT << 16) | (position & 0xFFFF)
-    }
-
-    if (charCode = VK_SLASH) {
-        QueueOpenSearchFromMenu(lParam)
-        position := HFE_MENU.CurrentMenuPosition >= 0 ? HFE_MENU.CurrentMenuPosition : 0
         return (MNC_SELECT << 16) | (position & 0xFFFF)
     }
 
@@ -592,43 +581,6 @@ SetMenuSelectionFromPosition(hMenu, position) {
         HFE_MENU.CurrentPreviewPath := HFE_MENU.MenuPreviewByKey[key]
     else
         HFE_MENU.CurrentPreviewPath := ""
-}
-
-QueueOpenSearchFromMenu(hMenu := 0) {
-
-    rootPath := GetSearchRootPathFromMenu(hMenu)
-    QueueOpenSearchFromPath(rootPath)
-}
-
-QueueOpenSearchFromPath(rootPath) {
-
-    if (!rootPath)
-        return
-
-    HFE_SEARCH.PendingRootPath := rootPath
-    DismissActiveMenu()
-    SetTimer OpenPendingSearchWindow, -10
-}
-
-OpenSearchFromMenuCallback(rootPath, *) {
-    QueueOpenSearchFromPath(rootPath)
-}
-
-GetSearchRootPathFromMenu(hMenu := 0) {
-
-    if (hMenu && HFE_MENU.MenuFolderByHandle.Has(hMenu))
-        return HFE_MENU.MenuFolderByHandle[hMenu]
-    if (HFE_MENU.CurrentMenuHandle && HFE_MENU.MenuFolderByHandle.Has(HFE_MENU.CurrentMenuHandle))
-        return HFE_MENU.MenuFolderByHandle[HFE_MENU.CurrentMenuHandle]
-    if (HFE_MENU.ActiveMenus.Length) {
-        try {
-            rootHandle := HFE_MENU.ActiveMenus[1].Handle
-            if (HFE_MENU.MenuFolderByHandle.Has(rootHandle))
-                return HFE_MENU.MenuFolderByHandle[rootHandle]
-        }
-    }
-
-    return ""
 }
 
 TryUpdatePreviewPathFromMenuPoint(hMenu, hwnd) {
