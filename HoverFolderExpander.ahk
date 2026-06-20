@@ -6,62 +6,59 @@ CoordMode "Mouse", "Screen"
 CoordMode "Menu", "Screen"
 SetWorkingDir A_ScriptDir
 
-; 只保留少量 super-global 上下文对象，避免函数签名和函数体里散落大量 global 声明。
-; 可调参数、版本号和固定路径集中在这里。
 global HFE_CFG := {
-    POLL_MS: 100, ; 鼠标位置轮询间隔，单位毫秒
-    HOVER_MS: 220, ; 鼠标停在同一个桌面文件夹上多久后展开菜单，单位毫秒（已修复回收站触发问题）
-    POINTER_BLOCK_MS: 900, ; 左键点击桌面文件夹后暂停触发多久，避免双击打开时误弹菜单
-    CONTEXT_BLOCK_MS: 900, ; 右键菜单/原生菜单出现后暂停触发多久，避免覆盖系统菜单
-    MAX_ITEMS_PER_MENU: 45, ; 每一页菜单最多显示多少个条目，超出后分页
-    MAX_DEPTH: 5, ; 子文件夹级联菜单的最大递归层数
-    MENU_ICON_SIZE: 16, ; 菜单项图标大小，单位像素
-    MENU_MOUSE_SUPPRESS_MS: 500, ; 菜单文件夹点击被处理后吞掉鼠标抬起的时间
-    MENU_OPEN_CLICK_DEBOUNCE_MS: 300, ; 防止一次点击重复触发打开文件夹
-    OPEN_PATH_DEBOUNCE_MS: 700, ; 防止同一路径短时间内被多个回调重复打开
-    DESKTOP_HIT_CACHE_MS: 280, ; 鼠标仍在同一桌面图标矩形内时复用命中结果，减少频繁跨进程查询
-    DESKTOP_RESOLVE_CACHE_TTL_MS: 3000, ; 桌面图标名解析结果缓存多久，减少重复检查快捷方式和文件夹
-    DESKTOP_RESOLVE_CACHE_LIMIT: 256, ; 桌面图标解析缓存上限
-    DESKTOP_SCOPE_SIGNATURE_CACHE_MS: 500, ; 桌面目录签名的短缓存，减少轮询期间重复读取目录属性
-    WATCHER_CLOSE_REPEAT_MS: 300, ; watcher 重复发送 Esc 的最短间隔
-    WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS: 650, ; watcher 已关闭菜单后延后重做桌面命中检测
-    DESKTOP_REMOTE_BUFFER_BYTES: 4096, ; 桌面 ListView 跨进程消息复用的远程缓冲区大小
-    DESKTOP_LVITEM_TEXT_CHARS: 520, ; 单个桌面图标文本读取的最大字符数
-    ICON_PATH_CACHE_LIMIT: 256, ; exe/lnk/ico/url 这类按路径取图标的缓存上限
-    MENU_SHORTCUT_ICON_WARMUP_STEP_MS: 10, ; 菜单关闭后快速后台缓存快捷方式/url 真实图标
-    MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS: 120, ; 菜单显示时放慢检查，避免打扰菜单交互
-    MENU_SHORTCUT_ICON_WARMUP_QUEUE_LIMIT: 512, ; 待缓存快捷方式/url 图标队列上限
-    SHORTCUT_ICON_PATH_CACHE_LIMIT: 512, ; 持久记录多少个需要开机后台缓存真实图标的快捷方式/url
-    SHORTCUT_ICON_PATH_CACHE_VERSION: "HFE_SHORTCUT_ICON_PATHS_V1", ; 快捷方式图标路径列表版本
-    SHORTCUT_ICON_PATH_CACHE_WRITE_DELAY_MS: 1500, ; 图标路径列表落盘延迟
-    MENU_ENTRY_CACHE_LIMIT: 96, ; 文件夹菜单内容缓存上限
-    MENU_ENTRY_DISK_CACHE_VERSION: "HFE_MENU_CACHE_V2", ; 持久菜单缓存版本，用于开机后第一次构建加速
-    MENU_ENTRY_DISK_CACHE_WRITE_DELAY_MS: 1200, ; 菜单缓存落盘的延迟，避免频繁写文件
-    STARTUP_MENU_WARMUP_STEP_MS: 80, ; 分段预热桌面文件夹菜单缓存，避免启动时集中卡顿
-    STARTUP_MENU_WARMUP_LIMIT: 32, ; 启动后最多预热多少个桌面文件夹/文件夹快捷方式
-    STARTUP_MENU_WARMUP_SHORTCUT_SCAN_LIMIT: 96, ; 启动预热最多解析多少个桌面快捷方式
-    STARTUP_MENU_ICON_WARMUP_LIMIT: 45, ; 每个预热菜单最多提前取多少个首屏图标
-    SHFILEINFO_EXTRA_BYTES: 688, ; SHFILEINFOW 里固定字符数组部分的字节数
-    EXPLORER_RESTART_DELAY_MS: 1200, ; 切换 Explorer 设置后等待重启的时间
-    SINGLE_INSTANCE_CLOSE_WAIT_MS: 250, ; 启动时等待旧主进程退出的时间
-    SINGLE_INSTANCE_RETRY_MS: 100, ; 旧主进程释放互斥量后的重试间隔
-    SINGLE_INSTANCE_RETRY_COUNT: 10, ; 等待旧主进程释放互斥量的重试次数
-    STARTUP_WARMUP_DELAY_MS: 1000, ; 启动后延迟预热桌面读取和常用 Shell 图标缓存
-    STARTUP_ICON_WARMUP_STEP_MS: 75, ; 分段预热图标，降低启动阶段 Shell 图标 API 的瞬时压力
-    OPEN_FOREGROUND_INITIAL_DELAY_MS: 80, ; 打开文件后稍等菜单收起/程序创建窗口再尝试置前
-    OPEN_FOREGROUND_RETRY_MS: 120, ; 关联程序窗口尚未出现时的短重试间隔
-    OPEN_FOREGROUND_TIMEOUT_MS: 5000, ; 新启动程序最晚等待多久创建可置前窗口
+    POLL_MS: 100,
+    HOVER_MS: 220,
+    POINTER_BLOCK_MS: 900,
+    CONTEXT_BLOCK_MS: 900,
+    MAX_ITEMS_PER_MENU: 45,
+    MAX_DEPTH: 5,
+    MENU_ICON_SIZE: 16,
+    MENU_MOUSE_SUPPRESS_MS: 500,
+    MENU_OPEN_CLICK_DEBOUNCE_MS: 300,
+    OPEN_PATH_DEBOUNCE_MS: 700,
+    DESKTOP_HIT_CACHE_MS: 280,
+    DESKTOP_RESOLVE_CACHE_TTL_MS: 3000,
+    DESKTOP_RESOLVE_CACHE_LIMIT: 256,
+    DESKTOP_SCOPE_SIGNATURE_CACHE_MS: 500,
+    WATCHER_CLOSE_REPEAT_MS: 300,
+    WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS: 650,
+    DESKTOP_REMOTE_BUFFER_BYTES: 4096,
+    DESKTOP_LVITEM_TEXT_CHARS: 520,
+    ICON_PATH_CACHE_LIMIT: 256,
+    MENU_SHORTCUT_ICON_WARMUP_STEP_MS: 10,
+    MENU_SHORTCUT_ICON_WARMUP_PAUSE_MS: 120,
+    MENU_SHORTCUT_ICON_WARMUP_QUEUE_LIMIT: 512,
+    SHORTCUT_ICON_PATH_CACHE_LIMIT: 512,
+    SHORTCUT_ICON_PATH_CACHE_VERSION: "HFE_SHORTCUT_ICON_PATHS_V1",
+    SHORTCUT_ICON_PATH_CACHE_WRITE_DELAY_MS: 1500,
+    MENU_ENTRY_CACHE_LIMIT: 96,
+    MENU_ENTRY_DISK_CACHE_VERSION: "HFE_MENU_CACHE_V2",
+    MENU_ENTRY_DISK_CACHE_WRITE_DELAY_MS: 1200,
+    STARTUP_MENU_WARMUP_STEP_MS: 80,
+    STARTUP_MENU_WARMUP_LIMIT: 32,
+    STARTUP_MENU_WARMUP_SHORTCUT_SCAN_LIMIT: 96,
+    STARTUP_MENU_ICON_WARMUP_LIMIT: 45,
+    SHFILEINFO_EXTRA_BYTES: 688,
+    EXPLORER_RESTART_DELAY_MS: 1200,
+    SINGLE_INSTANCE_CLOSE_WAIT_MS: 250,
+    SINGLE_INSTANCE_RETRY_MS: 100,
+    SINGLE_INSTANCE_RETRY_COUNT: 10,
+    STARTUP_WARMUP_DELAY_MS: 1000,
+    STARTUP_ICON_WARMUP_STEP_MS: 75,
+    OPEN_FOREGROUND_INITIAL_DELAY_MS: 80,
+    OPEN_FOREGROUND_RETRY_MS: 120,
+    OPEN_FOREGROUND_TIMEOUT_MS: 5000,
     PATH_SPECIFIC_ICON_EXTS: Map(".exe", true, ".lnk", true, ".ico", true, ".url", true),
     SHORTCUT_ICON_EXTS: Map(".lnk", true, ".url", true),
-    MAIN_MUTEX_NAME: "Local\HoverFolderExpander.Main", ; 主进程命名互斥量，替代 WMI 扫描
-    WATCHER_ARG: "--watcher", ; 启动守护进程时使用的命令行标记
-    PID_FILE: A_Temp "\HoverFolderExpander.main.pid", ; 主进程 PID 临时文件，用于避免重复运行
-    STATE_FILE: A_Temp "\HoverFolderExpander.menu.txt", ; 主进程和守护进程共享的当前菜单状态文件
+    MAIN_MUTEX_NAME: "Local\HoverFolderExpander.Main",
+    WATCHER_ARG: "--watcher",
+    PID_FILE: A_Temp "\HoverFolderExpander.main.pid",
+    STATE_FILE: A_Temp "\HoverFolderExpander.menu.txt",
     STARTUP_SHORTCUT_NAME: "Hover Folder Expander.lnk",
     EXPLORER_ADVANCED_REG: "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
 }
 
-; 把 Windows API 常量集中放置，避免 DllCall 调用点重复声明魔法数字。
 global HFE_WIN := {
     PROCESS_VM_OPERATION: 0x0008,
     PROCESS_VM_READ: 0x0010,
@@ -81,7 +78,6 @@ global HFE_WIN := {
     SW_SHOWNORMAL: 1
 }
 
-; 主进程运行态：悬停识别、单实例互斥量、外部预览工具和打开去重状态。
 global HFE_STATE := {
     Enabled: true,
     LastCandidateKey: "",
@@ -95,7 +91,6 @@ global HFE_STATE := {
     LastOpenPathTick: 0
 }
 
-; 菜单生命周期状态，以及 hMenu+位置/ID 到真实路径的索引。
 global HFE_MENU := {
     MenuShowing: false,
     ActiveMenus: [],
@@ -112,7 +107,6 @@ global HFE_MENU := {
     PendingMenuOpenClickTick: 0
 }
 
-; 守护进程（watcher）状态，用来判断何时关闭我们创建的级联菜单。
 global HFE_WATCHER := {
     WatcherMainPid: 0,
     WatcherStateFile: "",
@@ -121,7 +115,6 @@ global HFE_WATCHER := {
     WatcherNextHitTestTick: 0
 }
 
-; 桌面 ListView 跨进程读取缓存，复用 Explorer 进程句柄和远程缓冲区。
 global HFE_DESKTOP := {
     DesktopRemoteListHwnd: 0,
     DesktopRemotePid: 0,
@@ -130,7 +123,6 @@ global HFE_DESKTOP := {
     DesktopRemoteSize: 0
 }
 
-; 系统 Shell 图标句柄缓存，以及快捷方式真实图标的后台预热队列。
 global HFE_ICON := {
     IconHandleCache: Map(),
     IconPathCacheKeys: [],
@@ -139,7 +131,6 @@ global HFE_ICON := {
     ShortcutIconWarmupScheduled: false
 }
 
-; 菜单、快捷方式图标路径和桌面解析缓存，按需加载并延迟落盘。
 global HFE_CACHE := {
     ShortcutIconPathCache: Map(),
     ShortcutIconPathCacheKeys: [],
@@ -153,8 +144,6 @@ global HFE_CACHE := {
     DesktopResolveCacheKeys: []
 }
 
-; 点击菜单打开文件后置顶关联程序窗口用的临时回调状态。
-; EnumWindows 回调无法捕获局部变量，所以通过这个 super-global 传入目标进程名/PID 集合并回传结果。
 global HFE_OPEN := {
     ForegroundPidSet: Map(),
     ForegroundResultHwnd: 0,
@@ -164,11 +153,10 @@ global HFE_OPEN := {
     PendingForegroundUntilTick: 0
 }
 
-; 默认关闭的轻量性能统计；开启后只聚合指标，避免热路径频繁写日志。
 global HFE_PERF := {
-    PERF_ENABLED: IsEnvFlagEnabled("HFE_PROFILE"), ; 设置 HFE_PROFILE=1 时启用轻量性能统计
-    PERF_FLUSH_DELAY_MS: 2500, ; 性能统计聚合写入间隔，避免频繁写日志
-    PERF_SLOW_CALL_MS: 16, ; 超过一帧预算的调用计入 slow
+    PERF_ENABLED: IsEnvFlagEnabled("HFE_PROFILE"),
+    PERF_FLUSH_DELAY_MS: 2500,
+    PERF_SLOW_CALL_MS: 16,
     PERF_LOG_FILE: A_Temp "\HoverFolderExpander.perf.log",
     PerfStats: Map(),
     PerfFlushScheduled: false
@@ -198,7 +186,6 @@ IsEnvFlagEnabled(name) {
     return value != "" && value != "0" && value != "false" && value != "off" && value != "no"
 }
 
-; 性能统计默认关闭；开启时返回计时起点，调用方无需在热路径反复判断开关。
 ProfileStart() {
     return HFE_PERF.PERF_ENABLED ? A_TickCount : 0
 }
@@ -368,7 +355,6 @@ WarmNextDesktopMenuCacheEntry(reset := false) {
         entries := CollectMenuEntries(folderPath)
         WarmMenuEntryIcons(entries)
     } catch {
-        ; 启动预热是机会性的：文件夹消失或无法枚举时直接跳过。
     }
 
     if (nextIndex <= warmupPaths.Length)
@@ -390,7 +376,6 @@ GetDesktopMenuWarmupPaths() {
                     return paths
             }
         } catch {
-            ; 桌面预热尽力而为：不可访问的桌面目录直接跳过。
         }
 
         try {
@@ -407,7 +392,6 @@ GetDesktopMenuWarmupPaths() {
                     return paths
             }
         } catch {
-            ; 快捷方式预热尽力而为：失效或不可访问的快捷方式直接跳过。
         }
     }
 
@@ -558,7 +542,6 @@ CleanupWatcher(*) {
     FlushPerformanceProfile()
 }
 
-; 守护进程（watcher）独立轮询系统菜单和鼠标位置，必要时发送 Esc 关闭级联菜单。
 WatchNativeMenuTarget() {
 
     if (HFE_WATCHER.WatcherMainPid && !ProcessExist(HFE_WATCHER.WatcherMainPid))
@@ -665,7 +648,6 @@ MakeRootMenuPointAwayFromIcon(iconRect, fallbackX, fallbackY) {
     return { X: menuX, Y: menuY }
 }
 
-; 主进程通过临时状态文件把当前菜单根路径和图标矩形传给 watcher。
 WriteWatcherState(folderPath, rect := false) {
 
     rectLine := ""
@@ -799,8 +781,6 @@ SetupWatcherPointerActionHooks() {
 WatcherRecordPointerAction(*) {
     state := ReadWatcherState()
     if (state && state.Rect && MouseInsideRect(state.Rect, 8)) {
-        ; 鼠标钩子是透传的（~LButton），真实双击仍交给 Explorer 处理。
-        ; 这里只关闭我们自己的菜单，避免重复打开文件夹。
         Send "{Esc}"
     }
 }
@@ -1078,7 +1058,6 @@ ResetMenuSelectionState() {
     HFE_MENU.CurrentMenuPosition := -1
 }
 
-; 桌面命中检测会跨进程访问 Explorer ListView，鼠标仍在同一图标内时优先复用结果。
 GetDesktopFolderUnderMouse() {
     static lastListHwnd := 0
     static lastMouseX := ""
@@ -1127,7 +1106,6 @@ GetDesktopFolderUnderMouse() {
 
     itemName := GetDesktopItemName(listHwnd, itemIndex)
     
-    ; 去除首尾空格后检查
     trimmedName := Trim(itemName)
     if (!trimmedName) {
         lastResult := false
@@ -1271,7 +1249,6 @@ DesktopListViewGetItemRect(listHwnd, itemIndex) {
     }
 }
 
-; 读取桌面图标名需要在 Explorer 进程内准备 LVITEMW 结构，再读回文本缓冲区。
 GetDesktopItemName(listHwnd, itemIndex) {
     static LVM_GETITEMTEXTW := 0x1073
     static LVIF_TEXT := 0x0001
@@ -1335,7 +1312,6 @@ SendListViewStructMessage(listHwnd, msg, wParam, localBuffer, &result) {
     return true
 }
 
-; 远程缓冲区按 ListView 句柄和进程复用，减少频繁 VirtualAllocEx/CloseHandle。
 GetDesktopListViewRemoteContext(listHwnd, requiredSize) {
 
     pid := 0
@@ -1527,7 +1503,6 @@ GetShortcutTarget(linkPath) {
     }
 }
 
-; 调用 Menu.Show 会阻塞到菜单关闭；menu.create 和 menu.visible 分开统计，避免误判构建耗时。
 ShowFolderMenu(folderPath, iconRect := false) {
 
     if (HFE_MENU.MenuShowing || !folderPath || !DirExist(folderPath))
@@ -1558,7 +1533,6 @@ ShowFolderMenu(folderPath, iconRect := false) {
         visibleTick := ProfileStart()
         rootMenu.Show(mouseX, mouseY)
     } catch {
-        ; Explorer 的菜单状态可能在构建期间变化；finally 会统一清理。
     } finally {
         CleanupMenuMouseHook()
         HFE_MENU.ActiveMenus := []
@@ -1576,7 +1550,6 @@ ShowFolderMenu(folderPath, iconRect := false) {
     }
 }
 
-; 根菜单立即填充，子菜单先放占位项，展开时再按需读取目录。
 CreateFolderMenu(folderPath, depth, populateNow := false, page := 1) {
 
     folderMenu := Menu()
@@ -1681,7 +1654,6 @@ AddPathMenuItem(folderMenu, label, action, itemPath, isFolder, openOnClick := fa
     SetMenuItemShellIcon(folderMenu, label, itemPath, isFolder)
 }
 
-; 菜单回调拿不到业务路径，按 hMenu+位置/ID 建索引供预览、点击打开和共享回调复用。
 RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick := false) {
 
     hMenu := folderMenu.Handle
@@ -1800,7 +1772,6 @@ GetMenuPositionByItemId(hMenu, itemId) {
     return -1
 }
 
-; 一次扫描同时生成菜单条目和内容签名，避免冷路径重复枚举目录。
 CollectMenuEntries(folderPath) {
 
     profileTick := ProfileStart()
@@ -1829,7 +1800,6 @@ BuildMenuEntrySignature(baseSignature, contentSignature) {
     return "v2:" baseSignature ":" contentSignature
 }
 
-; 用轻量哈希表达目录内容变化；缓存命中仍以完整签名一致为准。
 UpdateMenuEntrySignatureHash(hash, kind, name) {
     hash := hash ^ Ord(kind)
     hash := (hash * 16777619) & 0xFFFFFFFF
@@ -1847,7 +1817,6 @@ FormatMenuEntryContentSignature(folderCount, fileCount, hash) {
     return "d" folderCount ":f" fileCount ":h" Format("{:08X}", hash)
 }
 
-; 扫描结果保持文件夹和文件分组，菜单分页时可以直接按顺序取用。
 ReadMenuEntriesWithSignature(folderPath) {
     profileTick := ProfileStart()
     folders := []
@@ -2035,7 +2004,6 @@ WriteAtomicCacheFile(cacheFile, content, encoding := "UTF-8-RAW") {
         FileMove tempFile, cacheFile, 1
         return true
     } catch {
-        ; 原子写失败时删除临时文件，并保留 dirty 标记等待下次重试。
         try FileDelete tempFile
         return false
     }
@@ -2120,7 +2088,6 @@ SetMenuItemShellIcon(folderMenu, itemName, itemPath, isFolder) {
     try {
         folderMenu.SetIcon(itemName, "HICON:*" hIcon, , HFE_CFG.MENU_ICON_SIZE)
     } catch {
-        ; 图标只是装饰，设置失败时仍保留可点击菜单项。
     }
 }
 
@@ -2212,7 +2179,6 @@ IsShortcutIconExt(ext) {
     return HFE_CFG.SHORTCUT_ICON_EXTS.Has(StrLower(ext))
 }
 
-; Codex 这类应用模型快捷方式没有普通 TargetPath，同步取一次真实 Shell 图标避免显示通用 .lnk 图标。
 ShouldResolveShortcutIconImmediately(itemPath) {
     static directIconByPath := Map()
 
@@ -2505,7 +2471,6 @@ OpenRegisteredMenuPath(itemName := "", itemPos := 0, menuObj := 0) {
     OpenPath(path)
 }
 
-; 共享打开回调先用 AHK 菜单回调参数反查路径，失败时退回当前选中项。
 GetRegisteredMenuPathFromCallback(itemPos, menuObj) {
 
     if (menuObj && itemPos) {
@@ -2549,7 +2514,6 @@ OpenPath(path) {
                 if (foregroundExeName)
                     foregroundInitialPidSet := CollectProcessPidsByName(foregroundExeName)
             } catch {
-                ; 前台置顶只是附加体验，关联信息读取失败不能影响正常打开文件。
                 foregroundExeName := ""
                 foregroundInitialPidSet := Map()
             }
@@ -2557,9 +2521,6 @@ OpenPath(path) {
 
         PrepareShellForegroundOpen()
         opened := ShellExecuteOpen(path)
-        ; 文件（非目录）交给已运行的编辑器时，编辑器往往不会自己抢前台，
-        ; 交给 AllowSetForegroundWindow 也没用——它只在目标进程主动 SetForegroundWindow 时才生效。
-        ; 这里由我们主动把关联程序的已有窗口拉到最前面；定位失败则静默回退到上面的打开结果。
         if (opened && foregroundExeName)
             BringOpenedFileToFront(path, foregroundExeName, foregroundInitialPidSet)
     }
@@ -2584,8 +2545,6 @@ ShellExecuteOpen(target) {
     return result > 32
 }
 
-; 打开文件后，把关联程序窗口拉到最前面。
-; 已运行的程序可能不会自己抢前台；新启动的程序窗口又可能晚一点才创建，所以这里用短重试兜住两种情况。
 BringOpenedFileToFront(targetPath, exeName, initialPidSet) {
 
     if (!targetPath || !exeName)
@@ -2656,8 +2615,6 @@ GetForegroundTargetExeNameForPath(path) {
     return GetAssociatedExeName(probePath)
 }
 
-; ASSOCSTR_EXECUTABLE 取关联的可执行文件路径。先按 "open" 动词查（与 ShellExecuteOpen 一致），
-; 失败再退到默认关联；都没有就回退（UWP / 无经典 exe 等）。
 GetAssociatedExeName(targetPath) {
 
     ext := GetFileExtensionWithDot(targetPath)
@@ -2680,7 +2637,7 @@ GetAssociatedExeName(targetPath) {
             "Ptr", buf,
             "UInt*", &cch, "UInt")
         if (hr = 0) { ; S_OK == 0
-            exePath := StrGet(buf, "UTF-16") ; 读到 null 结尾，避免 cch 是否含终止符的歧义
+            exePath := StrGet(buf, "UTF-16")
             break
         }
     }
@@ -2692,8 +2649,6 @@ GetAssociatedExeName(targetPath) {
     return exeName
 }
 
-; 用 Toolhelp 进程快照收集指定镜像名的所有 PID，再 EnumWindows 按 z 序找窗口。
-; 如果打开后出现了新 PID，优先找新进程窗口；否则退回该程序最上面的旧窗口。
 FindTopWindowOfProcessName(exeName, oldPidSet := 0) {
 
     if (!exeName)
@@ -2743,7 +2698,6 @@ FindTopWindowOfPidSet(exeName, pidSet) {
     return hwnd
 }
 
-; Toolhelp 进程快照：返回所有 szExeFile 与 exeName 大小写不敏感相等的进程 PID 集合。
 CollectProcessPidsByName(exeName) {
 
     pidSet := Map()
@@ -2752,13 +2706,11 @@ CollectProcessPidsByName(exeName) {
     if (!snap || snap = -1) ; -1 == INVALID_HANDLE_VALUE
         return pidSet
 
-    ; PROCESSENTRY32W 偏移随指针宽度变化，按 A_PtrSize 计算更稳：
-    ; th32ProcessID 固定在偏移 8；szExeFile 在「对齐后的 th32DefaultHeapID 之后 + 5 个 DWORD」处。
     pidOffset := 8
     heapOffset := (A_PtrSize = 8) ? 16 : 12
     exeNameOffset := heapOffset + A_PtrSize + 20
     entrySize := exeNameOffset + 260 * 2
-    entrySize := (A_PtrSize = 8) ? 568 : 556 ; 按 A_PtrSize 对齐到结构总大小，Process32First 会校验 dwSize
+    entrySize := (A_PtrSize = 8) ? 568 : 556
     entry := Buffer(entrySize)
     NumPut("UInt", entrySize, entry, 0)
 
@@ -2775,17 +2727,15 @@ CollectProcessPidsByName(exeName) {
     return pidSet
 }
 
-; EnumWindows 回调：按 z 序找第一个符合条件的窗口写入 HFE_OPEN.ForegroundResultHwnd。
 OpenForegroundEnumProc(hwnd, lParam) {
 
     if (!DllCall("User32\IsWindowVisible", "Ptr", hwnd, "Int"))
         return 1
 
     exStyle := DllCall("User32\GetWindowLongPtrW", "Ptr", hwnd, "Int", HFE_WIN.GWL_EXSTYLE, "Ptr")
-    if (exStyle & HFE_WIN.WS_EX_TOOLWINDOW) ; 跳过工具/辅助窗口
+    if (exStyle & HFE_WIN.WS_EX_TOOLWINDOW)
         return 1
 
-    ; 标题为空的窗口（桌面、纯容器）跳过。
     titleLen := DllCall("User32\GetWindowTextLengthW", "Ptr", hwnd, "Int")
     if (titleLen <= 0)
         return 1
@@ -2794,14 +2744,12 @@ OpenForegroundEnumProc(hwnd, lParam) {
     DllCall("User32\GetWindowThreadProcessId", "Ptr", hwnd, "UInt*", &pid, "UInt")
     if (pid && HFE_OPEN.ForegroundPidSet.Has(pid)) {
         HFE_OPEN.ForegroundResultHwnd := hwnd
-        return 0 ; 命中，停止枚举
+        return 0
     }
 
     return 1
 }
 
-; 绕过前台锁把指定窗口拉到最前面：AttachThreadInput 把前台线程和目标线程接到本线程，
-; 再 SetForegroundWindow + BringWindowToTop，最后解绑。最小化窗口先还原。
 ForceForegroundWindow(hwnd) {
 
     if (!hwnd || !DllCall("User32\IsWindow", "Ptr", hwnd, "Int"))
@@ -2811,7 +2759,7 @@ ForceForegroundWindow(hwnd) {
         DllCall("User32\ShowWindow", "Ptr", hwnd, "Int", HFE_WIN.SW_RESTORE)
 
     if (DllCall("User32\GetForegroundWindow", "Ptr") = hwnd)
-        return ; 已是前台，幂等跳过
+        return
 
     ourThread := DllCall("Kernel32\GetCurrentThreadId", "UInt")
     fgHwnd := DllCall("User32\GetForegroundWindow", "Ptr")
@@ -2853,7 +2801,6 @@ ShouldSuppressDuplicateOpen(path) {
     return false
 }
 
-; 比较用的轻量标准化，不解析真实路径，避免热路径触发额外文件系统访问。
 NormalizePathForCompare(path) {
     if (!path)
         return ""
