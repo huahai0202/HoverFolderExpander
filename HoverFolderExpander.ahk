@@ -156,7 +156,6 @@ global HFE_CACHE := {
 ; 点击菜单打开文件后置顶关联程序窗口用的临时回调状态。
 ; EnumWindows 回调无法捕获局部变量，所以通过这个 super-global 传入目标进程名/PID 集合并回传结果。
 global HFE_OPEN := {
-    ForegroundTargetName: "",
     ForegroundPidSet: Map(),
     ForegroundResultHwnd: 0,
     PendingForegroundPath: "",
@@ -2546,8 +2545,7 @@ OpenPath(path) {
         foregroundInitialPidSet := Map()
         if (!DirExist(path)) {
             try {
-                foregroundProbePath := ResolveForegroundProbePath(path)
-                foregroundExeName := GetForegroundTargetExeName(foregroundProbePath)
+                foregroundExeName := GetForegroundTargetExeNameForPath(path)
                 if (foregroundExeName)
                     foregroundInitialPidSet := CollectProcessPidsByName(foregroundExeName)
             } catch {
@@ -2588,19 +2586,14 @@ ShellExecuteOpen(target) {
 
 ; 打开文件后，把关联程序窗口拉到最前面。
 ; 已运行的程序可能不会自己抢前台；新启动的程序窗口又可能晚一点才创建，所以这里用短重试兜住两种情况。
-BringOpenedFileToFront(targetPath, exeName := "", initialPidSet := 0) {
+BringOpenedFileToFront(targetPath, exeName, initialPidSet) {
 
-    if (!targetPath)
-        return
-
-    if (!exeName)
-        exeName := GetAssociatedExeName(targetPath)
-    if (!exeName)
+    if (!targetPath || !exeName)
         return
 
     HFE_OPEN.PendingForegroundPath := targetPath
     HFE_OPEN.PendingForegroundExeName := exeName
-    HFE_OPEN.PendingForegroundInitialPidSet := IsObject(initialPidSet) ? initialPidSet : CollectProcessPidsByName(exeName)
+    HFE_OPEN.PendingForegroundInitialPidSet := initialPidSet
     HFE_OPEN.PendingForegroundUntilTick := A_TickCount + HFE_CFG.OPEN_FOREGROUND_TIMEOUT_MS
     ScheduleOpenedFileForegroundRetry(HFE_CFG.OPEN_FOREGROUND_INITIAL_DELAY_MS)
 }
@@ -2643,29 +2636,24 @@ ClearPendingOpenedFileForeground() {
     HFE_OPEN.PendingForegroundUntilTick := 0
 }
 
-ResolveForegroundProbePath(path) {
-
-    if (StrLower(GetFileExtensionWithDot(path)) != ".lnk")
-        return path
-
-    targetPath := GetShortcutTarget(path)
-    if (targetPath)
-        return targetPath
-
-    return path
-}
-
-GetForegroundTargetExeName(path) {
+GetForegroundTargetExeNameForPath(path) {
 
     if (!path)
         return ""
 
-    if (StrLower(GetFileExtensionWithDot(path)) = ".exe") {
-        SplitPath(path, &exeName)
+    probePath := path
+    if (StrLower(GetFileExtensionWithDot(path)) = ".lnk") {
+        targetPath := GetShortcutTarget(path)
+        if (targetPath)
+            probePath := targetPath
+    }
+
+    if (StrLower(GetFileExtensionWithDot(probePath)) = ".exe") {
+        SplitPath(probePath, &exeName)
         return exeName
     }
 
-    return GetAssociatedExeName(path)
+    return GetAssociatedExeName(probePath)
 }
 
 ; ASSOCSTR_EXECUTABLE 取关联的可执行文件路径。先按 "open" 动词查（与 ShellExecuteOpen 一致），
@@ -2742,7 +2730,6 @@ FindTopWindowOfPidSet(exeName, pidSet) {
     if (!pidSet.Count)
         return 0
 
-    HFE_OPEN.ForegroundTargetName := exeName
     HFE_OPEN.ForegroundPidSet := pidSet
     HFE_OPEN.ForegroundResultHwnd := 0
 
@@ -2751,7 +2738,6 @@ FindTopWindowOfPidSet(exeName, pidSet) {
     CallbackFree(enumProc)
 
     hwnd := HFE_OPEN.ForegroundResultHwnd
-    HFE_OPEN.ForegroundTargetName := ""
     HFE_OPEN.ForegroundPidSet := Map()
     HFE_OPEN.ForegroundResultHwnd := 0
     return hwnd
