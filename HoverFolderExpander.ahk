@@ -48,6 +48,9 @@ global HFE_CFG := {
     SINGLE_INSTANCE_RETRY_COUNT: 10, ; 等待旧主进程释放互斥量的重试次数
     STARTUP_WARMUP_DELAY_MS: 1000, ; 启动后延迟预热桌面读取和常用 Shell 图标缓存
     STARTUP_ICON_WARMUP_STEP_MS: 75, ; 分段预热图标，降低启动阶段 Shell 图标 API 的瞬时压力
+    OPEN_FOREGROUND_INITIAL_DELAY_MS: 80, ; 打开文件后稍等菜单收起/程序创建窗口再尝试置前
+    OPEN_FOREGROUND_RETRY_MS: 120, ; 关联程序窗口尚未出现时的短重试间隔
+    OPEN_FOREGROUND_TIMEOUT_MS: 5000, ; 新启动程序最晚等待多久创建可置前窗口
     PATH_SPECIFIC_ICON_EXTS: Map(".exe", true, ".lnk", true, ".ico", true, ".url", true),
     SHORTCUT_ICON_EXTS: Map(".lnk", true, ".url", true),
     MAIN_MUTEX_NAME: "Local\HoverFolderExpander.Main", ; 主进程命名互斥量，替代 WMI 扫描
@@ -71,7 +74,11 @@ global HFE_WIN := {
     SHGFI_SMALLICON: 0x000000001,
     SHGFI_USEFILEATTRIBUTES: 0x000000010,
     FILE_ATTRIBUTE_DIRECTORY: 0x00000010,
-    FILE_ATTRIBUTE_NORMAL: 0x00000080
+    FILE_ATTRIBUTE_NORMAL: 0x00000080,
+    GWL_EXSTYLE: -20,
+    WS_EX_TOOLWINDOW: 0x00000080,
+    SW_RESTORE: 9,
+    SW_SHOWNORMAL: 1
 }
 
 ; 主进程运行态：悬停识别、单实例互斥量、外部预览工具和打开去重状态。
@@ -144,6 +151,18 @@ global HFE_CACHE := {
     MenuEntryDiskCacheDirty: false,
     DesktopResolveCache: Map(),
     DesktopResolveCacheKeys: []
+}
+
+; 点击菜单打开文件后置顶关联程序窗口用的临时回调状态。
+; EnumWindows 回调无法捕获局部变量，所以通过这个 super-global 传入目标进程名/PID 集合并回传结果。
+global HFE_OPEN := {
+    ForegroundTargetName: "",
+    ForegroundPidSet: Map(),
+    ForegroundResultHwnd: 0,
+    PendingForegroundPath: "",
+    PendingForegroundExeName: "",
+    PendingForegroundInitialPidSet: Map(),
+    PendingForegroundUntilTick: 0
 }
 
 ; 默认关闭的轻量性能统计；开启后只聚合指标，避免热路径频繁写日志。
@@ -2523,8 +2542,28 @@ OpenPath(path) {
         return
 
     try {
+        foregroundExeName := ""
+        foregroundInitialPidSet := Map()
+        if (!DirExist(path)) {
+            try {
+                foregroundProbePath := ResolveForegroundProbePath(path)
+                foregroundExeName := GetForegroundTargetExeName(foregroundProbePath)
+                if (foregroundExeName)
+                    foregroundInitialPidSet := CollectProcessPidsByName(foregroundExeName)
+            } catch {
+                ; 前台置顶只是附加体验，关联信息读取失败不能影响正常打开文件。
+                foregroundExeName := ""
+                foregroundInitialPidSet := Map()
+            }
+        }
+
         PrepareShellForegroundOpen()
-        ShellExecuteOpen(path)
+        opened := ShellExecuteOpen(path)
+        ; 文件（非目录）交给已运行的编辑器时，编辑器往往不会自己抢前台，
+        ; 交给 AllowSetForegroundWindow 也没用——它只在目标进程主动 SetForegroundWindow 时才生效。
+        ; 这里由我们主动把关联程序的已有窗口拉到最前面；定位失败则静默回退到上面的打开结果。
+        if (opened && foregroundExeName)
+            BringOpenedFileToFront(path, foregroundExeName, foregroundInitialPidSet)
     }
 }
 
@@ -2533,8 +2572,6 @@ PrepareShellForegroundOpen() {
 }
 
 ShellExecuteOpen(target) {
-    static SW_SHOWNORMAL := 1
-
     if (!target)
         return false
 
@@ -2544,9 +2581,273 @@ ShellExecuteOpen(target) {
         "Str", target,
         "Ptr", 0,
         "Ptr", 0,
-        "Int", SW_SHOWNORMAL,
+        "Int", HFE_WIN.SW_SHOWNORMAL,
         "Ptr")
     return result > 32
+}
+
+; 打开文件后，把关联程序窗口拉到最前面。
+; 已运行的程序可能不会自己抢前台；新启动的程序窗口又可能晚一点才创建，所以这里用短重试兜住两种情况。
+BringOpenedFileToFront(targetPath, exeName := "", initialPidSet := 0) {
+
+    if (!targetPath)
+        return
+
+    if (!exeName)
+        exeName := GetAssociatedExeName(targetPath)
+    if (!exeName)
+        return
+
+    HFE_OPEN.PendingForegroundPath := targetPath
+    HFE_OPEN.PendingForegroundExeName := exeName
+    HFE_OPEN.PendingForegroundInitialPidSet := IsObject(initialPidSet) ? initialPidSet : CollectProcessPidsByName(exeName)
+    HFE_OPEN.PendingForegroundUntilTick := A_TickCount + HFE_CFG.OPEN_FOREGROUND_TIMEOUT_MS
+    ScheduleOpenedFileForegroundRetry(HFE_CFG.OPEN_FOREGROUND_INITIAL_DELAY_MS)
+}
+
+ScheduleOpenedFileForegroundRetry(delayMs) {
+
+    SetTimer TryBringPendingOpenedFileToFront, -delayMs
+}
+
+TryBringPendingOpenedFileToFront(*) {
+
+    targetPath := HFE_OPEN.PendingForegroundPath
+    exeName := HFE_OPEN.PendingForegroundExeName
+    if (!targetPath || !exeName)
+        return
+
+    profileTick := ProfileStart()
+    try {
+        hwnd := FindTopWindowOfProcessName(exeName, HFE_OPEN.PendingForegroundInitialPidSet)
+        if (hwnd) {
+            ForceForegroundWindow(hwnd)
+            ClearPendingOpenedFileForeground()
+            return ProfileEnd("open.foreground", profileTick, targetPath)
+        }
+    }
+    ProfileEnd("open.foreground", profileTick, targetPath)
+
+    if (A_TickCount < HFE_OPEN.PendingForegroundUntilTick) {
+        ScheduleOpenedFileForegroundRetry(HFE_CFG.OPEN_FOREGROUND_RETRY_MS)
+    } else {
+        ClearPendingOpenedFileForeground()
+    }
+}
+
+ClearPendingOpenedFileForeground() {
+
+    HFE_OPEN.PendingForegroundPath := ""
+    HFE_OPEN.PendingForegroundExeName := ""
+    HFE_OPEN.PendingForegroundInitialPidSet := Map()
+    HFE_OPEN.PendingForegroundUntilTick := 0
+}
+
+ResolveForegroundProbePath(path) {
+
+    if (StrLower(GetFileExtensionWithDot(path)) != ".lnk")
+        return path
+
+    targetPath := GetShortcutTarget(path)
+    if (targetPath)
+        return targetPath
+
+    return path
+}
+
+GetForegroundTargetExeName(path) {
+
+    if (!path)
+        return ""
+
+    if (StrLower(GetFileExtensionWithDot(path)) = ".exe") {
+        SplitPath(path, &exeName)
+        return exeName
+    }
+
+    return GetAssociatedExeName(path)
+}
+
+; ASSOCSTR_EXECUTABLE 取关联的可执行文件路径。先按 "open" 动词查（与 ShellExecuteOpen 一致），
+; 失败再退到默认关联；都没有就回退（UWP / 无经典 exe 等）。
+GetAssociatedExeName(targetPath) {
+
+    ext := GetFileExtensionWithDot(targetPath)
+    if (!ext)
+        return ""
+
+    static ASSOCSTR_EXECUTABLE := 2
+    buf := Buffer(260 * 2)
+    exePath := ""
+
+    for verb in ["open", ""] {
+        cch := 260
+        extraArg := verb ? "WStr" : "Ptr"
+        extraVal := verb ? verb : 0
+        hr := DllCall("shlwapi\AssocQueryStringW",
+            "UInt", 0,
+            "UInt", ASSOCSTR_EXECUTABLE,
+            "WStr", ext,
+            extraArg, extraVal,
+            "Ptr", buf,
+            "UInt*", &cch, "UInt")
+        if (hr = 0) { ; S_OK == 0
+            exePath := StrGet(buf, "UTF-16") ; 读到 null 结尾，避免 cch 是否含终止符的歧义
+            break
+        }
+    }
+    if (!exePath)
+        return ""
+
+    exePath := StripSurroundingQuotes(Trim(exePath))
+    SplitPath(exePath, &exeName)
+    return exeName
+}
+
+; 用 Toolhelp 进程快照收集指定镜像名的所有 PID，再 EnumWindows 按 z 序找窗口。
+; 如果打开后出现了新 PID，优先找新进程窗口；否则退回该程序最上面的旧窗口。
+FindTopWindowOfProcessName(exeName, oldPidSet := 0) {
+
+    if (!exeName)
+        return 0
+
+    pidSet := CollectProcessPidsByName(exeName)
+    if (!pidSet.Count)
+        return 0
+
+    if (IsObject(oldPidSet)) {
+        newPidSet := SubtractPidSet(pidSet, oldPidSet)
+        if (newPidSet.Count) {
+            hwnd := FindTopWindowOfPidSet(exeName, newPidSet)
+            if (hwnd)
+                return hwnd
+        }
+    }
+
+    return FindTopWindowOfPidSet(exeName, pidSet)
+}
+
+SubtractPidSet(pidSet, oldPidSet) {
+
+    result := Map()
+    for pid, _ in pidSet {
+        if (!oldPidSet.Has(pid))
+            result[pid] := true
+    }
+    return result
+}
+
+FindTopWindowOfPidSet(exeName, pidSet) {
+
+    if (!pidSet.Count)
+        return 0
+
+    HFE_OPEN.ForegroundTargetName := exeName
+    HFE_OPEN.ForegroundPidSet := pidSet
+    HFE_OPEN.ForegroundResultHwnd := 0
+
+    enumProc := CallbackCreate(OpenForegroundEnumProc, "Fast", 2)
+    try DllCall("User32\EnumWindows", "Ptr", enumProc, "Ptr", 0, "Int")
+    CallbackFree(enumProc)
+
+    hwnd := HFE_OPEN.ForegroundResultHwnd
+    HFE_OPEN.ForegroundTargetName := ""
+    HFE_OPEN.ForegroundPidSet := Map()
+    HFE_OPEN.ForegroundResultHwnd := 0
+    return hwnd
+}
+
+; Toolhelp 进程快照：返回所有 szExeFile 与 exeName 大小写不敏感相等的进程 PID 集合。
+CollectProcessPidsByName(exeName) {
+
+    pidSet := Map()
+    snap := 0
+    try snap := DllCall("Kernel32\CreateToolhelp32Snapshot", "UInt", 0x2, "UInt", 0, "Ptr")
+    if (!snap || snap = -1) ; -1 == INVALID_HANDLE_VALUE
+        return pidSet
+
+    ; PROCESSENTRY32W 偏移随指针宽度变化，按 A_PtrSize 计算更稳：
+    ; th32ProcessID 固定在偏移 8；szExeFile 在「对齐后的 th32DefaultHeapID 之后 + 5 个 DWORD」处。
+    pidOffset := 8
+    heapOffset := (A_PtrSize = 8) ? 16 : 12
+    exeNameOffset := heapOffset + A_PtrSize + 20
+    entrySize := exeNameOffset + 260 * 2
+    entrySize := (A_PtrSize = 8) ? 568 : 556 ; 按 A_PtrSize 对齐到结构总大小，Process32First 会校验 dwSize
+    entry := Buffer(entrySize)
+    NumPut("UInt", entrySize, entry, 0)
+
+    targetLower := StrLower(exeName)
+    if (DllCall("Kernel32\Process32FirstW", "Ptr", snap, "Ptr", entry, "Int")) {
+        loop {
+            procName := StrGet(entry.Ptr + exeNameOffset, 260, "UTF-16")
+            if (StrLower(procName) = targetLower)
+                pidSet[NumGet(entry, pidOffset, "UInt")] := true
+        } until !DllCall("Kernel32\Process32NextW", "Ptr", snap, "Ptr", entry, "Int")
+    }
+
+    DllCall("Kernel32\CloseHandle", "Ptr", snap, "Int")
+    return pidSet
+}
+
+; EnumWindows 回调：按 z 序找第一个符合条件的窗口写入 HFE_OPEN.ForegroundResultHwnd。
+OpenForegroundEnumProc(hwnd, lParam) {
+
+    if (!DllCall("User32\IsWindowVisible", "Ptr", hwnd, "Int"))
+        return 1
+
+    exStyle := DllCall("User32\GetWindowLongPtrW", "Ptr", hwnd, "Int", HFE_WIN.GWL_EXSTYLE, "Ptr")
+    if (exStyle & HFE_WIN.WS_EX_TOOLWINDOW) ; 跳过工具/辅助窗口
+        return 1
+
+    ; 标题为空的窗口（桌面、纯容器）跳过。
+    titleLen := DllCall("User32\GetWindowTextLengthW", "Ptr", hwnd, "Int")
+    if (titleLen <= 0)
+        return 1
+
+    pid := 0
+    DllCall("User32\GetWindowThreadProcessId", "Ptr", hwnd, "UInt*", &pid, "UInt")
+    if (pid && HFE_OPEN.ForegroundPidSet.Has(pid)) {
+        HFE_OPEN.ForegroundResultHwnd := hwnd
+        return 0 ; 命中，停止枚举
+    }
+
+    return 1
+}
+
+; 绕过前台锁把指定窗口拉到最前面：AttachThreadInput 把前台线程和目标线程接到本线程，
+; 再 SetForegroundWindow + BringWindowToTop，最后解绑。最小化窗口先还原。
+ForceForegroundWindow(hwnd) {
+
+    if (!hwnd || !DllCall("User32\IsWindow", "Ptr", hwnd, "Int"))
+        return
+
+    if (DllCall("User32\IsIconic", "Ptr", hwnd, "Int"))
+        DllCall("User32\ShowWindow", "Ptr", hwnd, "Int", HFE_WIN.SW_RESTORE)
+
+    if (DllCall("User32\GetForegroundWindow", "Ptr") = hwnd)
+        return ; 已是前台，幂等跳过
+
+    ourThread := DllCall("Kernel32\GetCurrentThreadId", "UInt")
+    fgHwnd := DllCall("User32\GetForegroundWindow", "Ptr")
+    fgThread := DllCall("User32\GetWindowThreadProcessId", "Ptr", fgHwnd, "Ptr", 0, "UInt")
+    targetThread := DllCall("User32\GetWindowThreadProcessId", "Ptr", hwnd, "Ptr", 0, "UInt")
+
+    attachedFg := false
+    attachedTarget := false
+    if (fgThread && fgThread != ourThread)
+        attachedFg := DllCall("User32\AttachThreadInput", "UInt", ourThread, "UInt", fgThread, "Int", true, "Int")
+    if (targetThread && targetThread != ourThread)
+        attachedTarget := DllCall("User32\AttachThreadInput", "UInt", ourThread, "UInt", targetThread, "Int", true, "Int")
+
+    try {
+        DllCall("User32\SetForegroundWindow", "Ptr", hwnd, "Int")
+        DllCall("User32\BringWindowToTop", "Ptr", hwnd, "Int")
+    }
+
+    if (attachedFg)
+        DllCall("User32\AttachThreadInput", "UInt", ourThread, "UInt", fgThread, "Int", false, "Int")
+    if (attachedTarget)
+        DllCall("User32\AttachThreadInput", "UInt", ourThread, "UInt", targetThread, "Int", false, "Int")
 }
 
 ShouldSuppressDuplicateOpen(path) {
