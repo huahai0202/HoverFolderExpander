@@ -16,6 +16,10 @@ TrayText(key) {
             return chinese ? "打开菜单缓存文件" : "Open menu cache file"
         case "openIconPathCache":
             return chinese ? "打开图标路径缓存" : "Open icon path cache"
+        case "diagnostics":
+            return chinese ? "诊断信息" : "Diagnostics"
+        case "startupFailed":
+            return chinese ? "开机自启设置失败" : "Start with Windows failed"
         case "reload":
             return chinese ? "重新加载" : "Reload"
         case "exit":

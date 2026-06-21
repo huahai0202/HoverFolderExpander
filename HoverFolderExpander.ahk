@@ -50,7 +50,6 @@ global HFE_CFG := {
     OPEN_FOREGROUND_INITIAL_DELAY_MS: 80,
     OPEN_FOREGROUND_RETRY_MS: 120,
     OPEN_FOREGROUND_TIMEOUT_MS: 5000,
-    MENU_CHAR_BUFFER_MS: 900,
     PATH_SPECIFIC_ICON_EXTS: Map(".exe", true, ".lnk", true, ".ico", true, ".url", true),
     SHORTCUT_ICON_EXTS: Map(".lnk", true, ".url", true),
     MAIN_MUTEX_NAME: "Local\HoverFolderExpander.Main",
@@ -103,12 +102,7 @@ global HFE_MENU := {
     LazyMenuByHandle: Map(),
     MenuPreviewByKey: Map(),
     MenuOpenOnClickByKey: Map(),
-    MenuJumpTextByKey: Map(),
-    MenuMnemonicPositionByKey: Map(),
     MenuFolderByHandle: Map(),
-    MenuCharBuffer: "",
-    MenuCharTick: 0,
-    MenuCharHandle: 0,
     MenuMouseHookHandle: 0,
     MenuMouseHookCallback: 0,
     MenuMouseSuppressClickUntil: 0,
@@ -117,6 +111,7 @@ global HFE_MENU := {
 }
 
 global HFE_WATCHER := {
+    WatcherPid: 0,
     WatcherMainPid: 0,
     WatcherStateFile: "",
     WatcherLastClosePath: "",

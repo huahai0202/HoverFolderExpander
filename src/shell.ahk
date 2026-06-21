@@ -52,13 +52,13 @@ FindQuickLookExePath() {
 }
 
 ResolveExecutableOnPath(exeName) {
-    buffer := Buffer(32768 * 2, 0)
+    pathBuffer := Buffer(32768 * 2, 0)
     result := DllCall("Kernel32\SearchPathW",
         "Ptr", 0,
         "WStr", exeName,
         "Ptr", 0,
         "UInt", 32768,
-        "Ptr", buffer,
+        "Ptr", pathBuffer.Ptr,
         "Ptr", 0,
         "UInt")
     return result > 0

@@ -244,10 +244,7 @@ ShowFolderMenu(folderPath, iconRect := false) {
     HFE_MENU.LazyMenuByHandle := Map()
     HFE_MENU.MenuPreviewByKey := Map()
     HFE_MENU.MenuOpenOnClickByKey := Map()
-    HFE_MENU.MenuJumpTextByKey := Map()
-    HFE_MENU.MenuMnemonicPositionByKey := Map()
     HFE_MENU.MenuFolderByHandle := Map()
-    ResetMenuCharBuffer()
 
     try {
         rootMenu := CreateFolderMenu(folderPath, 1, true)
@@ -271,10 +268,7 @@ ShowFolderMenu(folderPath, iconRect := false) {
         HFE_MENU.LazyMenuByHandle := Map()
         HFE_MENU.MenuPreviewByKey := Map()
         HFE_MENU.MenuOpenOnClickByKey := Map()
-        HFE_MENU.MenuJumpTextByKey := Map()
-        HFE_MENU.MenuMnemonicPositionByKey := Map()
         HFE_MENU.MenuFolderByHandle := Map()
-        ResetMenuCharBuffer()
         ResetMenuSelectionState()
         TrimPathIconCache()
         HFE_MENU.MenuShowing := false
@@ -353,22 +347,20 @@ PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
     added := false
     Loop pageEnd - pageStart + 1 {
         itemNumber := pageStart + A_Index - 1
-        visibleIndex := itemNumber - pageStart + 1
         folderCount := entries.Folders.Length
         isFolder := itemNumber <= folderCount
         entry := isFolder ? entries.Folders[itemNumber] : entries.Files[itemNumber - folderCount]
-        label := EscapeMenuTextWithMnemonic(entry.Name, visibleIndex)
-        mnemonicChar := visibleIndex >= 1 && visibleIndex <= 9 ? visibleIndex "" : ""
+        label := EscapeMenuText(entry.Name)
 
         if (isFolder) {
             if (depth < HFE_CFG.MAX_DEPTH) {
                 submenu := CreateFolderMenu(entry.Path, depth + 1)
-                AddPathMenuItem(folderMenu, label, submenu, entry.Path, true, true, mnemonicChar)
+                AddPathMenuItem(folderMenu, label, submenu, entry.Path, true, true)
             } else {
-                AddPathMenuItem(folderMenu, label, OpenRegisteredMenuPath, entry.Path, true, false, mnemonicChar)
+                AddPathMenuItem(folderMenu, label, OpenRegisteredMenuPath, entry.Path, true)
             }
         } else {
-            AddPathMenuItem(folderMenu, label, OpenRegisteredMenuPath, entry.Path, false, false, mnemonicChar)
+            AddPathMenuItem(folderMenu, label, OpenRegisteredMenuPath, entry.Path, false)
         }
 
         added := true
@@ -386,14 +378,14 @@ AddPageNavigationItem(folderMenu, label, folderPath, depth, page) {
     folderMenu.Add(label, submenu)
 }
 
-AddPathMenuItem(folderMenu, label, action, itemPath, isFolder, openOnClick := false, mnemonicChar := "") {
+AddPathMenuItem(folderMenu, label, action, itemPath, isFolder, openOnClick := false) {
     position := DllCall("GetMenuItemCount", "Ptr", folderMenu.Handle, "Int")
     folderMenu.Add(label, action)
-    RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick, GetFileNameForMenuJump(itemPath), mnemonicChar)
+    RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick)
     SetMenuItemShellIcon(folderMenu, label, itemPath, isFolder)
 }
 
-RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick := false, jumpText := "", mnemonicChar := "") {
+RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick := false) {
 
     hMenu := folderMenu.Handle
     if (!hMenu || position < 0)
@@ -402,9 +394,6 @@ RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick := false, ju
     posKey := MenuPreviewKey("pos", hMenu, position)
     HFE_MENU.MenuPreviewByKey[posKey] := itemPath
     HFE_MENU.MenuOpenOnClickByKey[posKey] := openOnClick
-    HFE_MENU.MenuJumpTextByKey[posKey] := jumpText
-    if (mnemonicChar)
-        HFE_MENU.MenuMnemonicPositionByKey[MenuPreviewKey("mnemonic", hMenu, mnemonicChar)] := position
 
     itemId := DllCall("GetMenuItemID", "Ptr", hMenu, "Int", position, "UInt")
     if (itemId != 0xFFFFFFFF) {
@@ -414,8 +403,6 @@ RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick := false, ju
         HFE_MENU.MenuPreviewByKey[shortIdKey] := itemPath
         HFE_MENU.MenuOpenOnClickByKey[idKey] := openOnClick
         HFE_MENU.MenuOpenOnClickByKey[shortIdKey] := openOnClick
-        HFE_MENU.MenuJumpTextByKey[idKey] := jumpText
-        HFE_MENU.MenuJumpTextByKey[shortIdKey] := jumpText
     }
 }
 
@@ -457,7 +444,6 @@ HandleMenuSelect(wParam, lParam, msg, hwnd) {
 
 HandleMenuChar(wParam, lParam, msg, hwnd) {
     static VK_SPACE := 0x20
-    static MNC_IGNORE := 0
     static MNC_SELECT := 3
 
     if (!HFE_MENU.MenuShowing)
@@ -476,100 +462,7 @@ HandleMenuChar(wParam, lParam, msg, hwnd) {
         return (MNC_SELECT << 16) | (position & 0xFFFF)
     }
 
-    char := Chr(charCode)
-    mnemonicPosition := FindMenuMnemonicPosition(lParam, char)
-    if (mnemonicPosition >= 0) {
-        SetMenuSelectionFromPosition(lParam, mnemonicPosition)
-        return (MNC_SELECT << 16) | (mnemonicPosition & 0xFFFF)
-    }
-
-    position := MatchMenuCharBuffer(lParam, char)
-    if (position >= 0)
-        return (MNC_SELECT << 16) | (position & 0xFFFF)
-
-    if (IsMenuJumpCharacter(char))
-        return (MNC_IGNORE << 16)
-
     return
-}
-
-ResetMenuCharBuffer() {
-    HFE_MENU.MenuCharBuffer := ""
-    HFE_MENU.MenuCharTick := 0
-    HFE_MENU.MenuCharHandle := 0
-}
-
-IsMenuJumpCharacter(char) {
-    return RegExMatch(char, "i)^[a-z0-9]$")
-}
-
-FindMenuMnemonicPosition(hMenu, char) {
-    if (!hMenu || !RegExMatch(char, "^[1-9]$"))
-        return -1
-
-    key := MenuPreviewKey("mnemonic", hMenu, char)
-    if (!HFE_MENU.MenuMnemonicPositionByKey.Has(key))
-        return -1
-
-    return HFE_MENU.MenuMnemonicPositionByKey[key]
-}
-
-MatchMenuCharBuffer(hMenu, char) {
-
-    if (!hMenu || !IsMenuJumpCharacter(char))
-        return -1
-
-    now := A_TickCount
-    if (hMenu != HFE_MENU.MenuCharHandle || now - HFE_MENU.MenuCharTick > HFE_CFG.MENU_CHAR_BUFFER_MS)
-        HFE_MENU.MenuCharBuffer := ""
-
-    HFE_MENU.MenuCharHandle := hMenu
-    HFE_MENU.MenuCharTick := now
-    HFE_MENU.MenuCharBuffer .= StrLower(char)
-
-    position := FindMenuJumpMatch(hMenu, HFE_MENU.MenuCharBuffer, true)
-    if (position < 0)
-        position := FindMenuJumpMatch(hMenu, HFE_MENU.MenuCharBuffer, false)
-    if (position < 0 && StrLen(HFE_MENU.MenuCharBuffer) > 1) {
-        HFE_MENU.MenuCharBuffer := StrLower(char)
-        position := FindMenuJumpMatch(hMenu, HFE_MENU.MenuCharBuffer, true)
-        if (position < 0)
-            position := FindMenuJumpMatch(hMenu, HFE_MENU.MenuCharBuffer, false)
-    }
-
-    if (position >= 0)
-        SetMenuSelectionFromPosition(hMenu, position)
-
-    return position
-}
-
-FindMenuJumpMatch(hMenu, query, prefixOnly) {
-
-    if (!query)
-        return -1
-
-    count := DllCall("GetMenuItemCount", "Ptr", hMenu, "Int")
-    if (count <= 0)
-        return -1
-
-    start := HFE_MENU.CurrentMenuHandle = hMenu && HFE_MENU.CurrentMenuPosition >= 0 ? HFE_MENU.CurrentMenuPosition + 1 : 0
-    Loop count {
-        position := Mod(start + A_Index - 1, count)
-        key := MenuPreviewKey("pos", hMenu, position)
-        if (!HFE_MENU.MenuJumpTextByKey.Has(key))
-            continue
-
-        text := StrLower(HFE_MENU.MenuJumpTextByKey[key])
-        if (!text)
-            continue
-
-        if (prefixOnly && SubStr(text, 1, StrLen(query)) = query)
-            return position
-        if (!prefixOnly && InStr(text, query))
-            return position
-    }
-
-    return -1
 }
 
 SetMenuSelectionFromPosition(hMenu, position) {
@@ -624,18 +517,6 @@ GetMenuPositionByItemId(hMenu, itemId) {
 
 EscapeMenuText(text) {
     return StrReplace(text, "&", "&&")
-}
-
-EscapeMenuTextWithMnemonic(text, visibleIndex) {
-    escaped := EscapeMenuText(text)
-    if (visibleIndex >= 1 && visibleIndex <= 9)
-        return "&" visibleIndex " " escaped
-    return escaped
-}
-
-GetFileNameForMenuJump(path) {
-    SplitPath(path, &name)
-    return name
 }
 
 AddDisabledItem(folderMenu, label) {

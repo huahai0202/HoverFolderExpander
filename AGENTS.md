@@ -41,7 +41,7 @@ The poll loop (`WatchMouse`) hit-tests the desktop ListView, resolves the icon n
 
 While a menu is shown, a **low-level mouse hook** (`SetupMenuMouseHook` / `MenuMouseHookProc`) drives folder-open-on-click, click-suppression (`MENU_MOUSE_SUPPRESS_MS`), QuickLook preview-on-hover (`TryUpdatePreviewPathFromMenuPoint`), and hover-triggered submenu behavior. `HFE_MENU` tracks `hMenu`/position → real path maps (`MenuPreviewByKey`, `MenuOpenOnClickByKey`, `LazyMenuByHandle`) since AHK menu callbacks only give back names/positions, not paths.
 
-`MAX_ITEMS_PER_MENU` triggers pagination via `Next page` items (`AddPageNavigationItem`); `MAX_DEPTH` caps cascade depth. `WM_MENUCHAR` handles QuickLook and buffered quick-jump matching for the active menu page.
+`MAX_ITEMS_PER_MENU` triggers pagination via `Next page` items (`AddPageNavigationItem`); `MAX_DEPTH` caps cascade depth. `WM_MENUCHAR` handles QuickLook for the active menu page.
 
 ### Module layout
 
@@ -49,7 +49,7 @@ While a menu is shown, a **low-level mouse hook** (`SetupMenuMouseHook` / `MenuM
 
 - `src\startup.ahk`: process startup, watcher mode, single instance, warmup, profiling helpers.
 - `src\desktop.ahk`: desktop ListView discovery, cross-process ListView reads, desktop path resolution.
-- `src\menu.ahk`: menu construction/lifecycle, lazy submenus, menu hooks, quick jump.
+- `src\menu.ahk`: menu construction/lifecycle, lazy submenus, menu hooks.
 - `src\cache.ahk`: menu-entry and shortcut-icon path disk caches.
 - `src\shell.ahk`: QuickLook detection/preview, ShellExecute/opening, foreground activation, shell icon helpers, path utilities.
 - `src\tray.ahk`: tray menu setup, toggles, startup shortcut, QuickLook status item.

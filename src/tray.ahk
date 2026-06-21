@@ -13,6 +13,7 @@ SetupTray() {
     A_TrayMenu.Disable(GetQuickLookTrayLabel())
     A_TrayMenu.Add(TrayText("openCache"), OpenMenuEntryCacheFile)
     A_TrayMenu.Add(TrayText("openIconPathCache"), OpenShortcutIconPathCacheFile)
+    A_TrayMenu.Add(TrayText("diagnostics"), ShowDiagnostics)
     A_TrayMenu.Add()
     A_TrayMenu.Add(TrayText("reload"), (*) => Reload())
     A_TrayMenu.Add(TrayText("exit"), (*) => ExitApp())
@@ -102,6 +103,8 @@ ToggleStartWithWindows(*) {
     enabled := !StartWithWindowsEnabled()
     if (SetStartWithWindows(enabled))
         UpdateStartWithWindowsTrayCheck()
+    else
+        ShowStartWithWindowsError(enabled)
 }
 
 StartWithWindowsEnabled() {
@@ -165,6 +168,59 @@ UpdateStartWithWindowsTrayCheck() {
         A_TrayMenu.Check(TrayText("startup"))
     else
         A_TrayMenu.Uncheck(TrayText("startup"))
+}
+
+ShowStartWithWindowsError(enableRequested) {
+    chinese := IsChineseSystemLanguage()
+    action := enableRequested ? (chinese ? "启用" : "enable") : (chinese ? "禁用" : "disable")
+    message := chinese
+        ? "无法" action "开机自启。`n`n请检查启动文件夹是否可写：`n" GetStartupShortcutPath()
+        : "Could not " action " Start with Windows.`n`nCheck whether the startup folder is writable:`n" GetStartupShortcutPath()
+    MsgBox message, TrayText("startupFailed"), "Iconx"
+}
+
+ShowDiagnostics(*) {
+    MsgBox BuildDiagnosticsText(), TrayText("diagnostics"), "Iconi"
+}
+
+BuildDiagnosticsText() {
+    chinese := IsChineseSystemLanguage()
+    text := "Hover Folder Expander`n"
+    text .= "---------------------`n"
+    text .= DiagnosticLine(chinese ? "启用" : "Enabled", DiagnosticBool(HFE_STATE.Enabled))
+    text .= DiagnosticLine(chinese ? "开机自启" : "Start with Windows", DiagnosticBool(StartWithWindowsEnabled()))
+    text .= DiagnosticLine(chinese ? "启动快捷方式" : "Startup shortcut", GetStartupShortcutPath())
+    text .= DiagnosticLine(chinese ? "QuickLook" : "QuickLook", DiagnosticBool(HFE_STATE.QuickLookAvailable))
+    text .= DiagnosticLine(chinese ? "QuickLook 路径" : "QuickLook path", HFE_STATE.QuickLookExePath ? HFE_STATE.QuickLookExePath : DiagnosticMissing())
+    text .= DiagnosticLine(chinese ? "Watcher" : "Watcher", GetWatcherDiagnosticText())
+    text .= DiagnosticLine(chinese ? "状态文件" : "State file", HFE_CFG.STATE_FILE)
+    text .= DiagnosticLine(chinese ? "菜单缓存" : "Menu cache", GetMenuEntryDiskCachePath())
+    text .= DiagnosticLine(chinese ? "图标路径缓存" : "Icon path cache", GetShortcutIconPathDiskCachePath())
+    text .= DiagnosticLine(chinese ? "菜单缓存条目" : "Menu cache entries", HFE_CACHE.MenuEntryCacheKeys.Length)
+    text .= DiagnosticLine(chinese ? "图标缓存条目" : "Icon cache entries", HFE_ICON.IconPathCacheKeys.Length)
+    text .= DiagnosticLine(chinese ? "脚本路径" : "Script path", A_ScriptFullPath)
+    text .= DiagnosticLine(chinese ? "AutoHotkey" : "AutoHotkey", A_AhkPath)
+    return text
+}
+
+DiagnosticLine(label, value) {
+    return label ": " value "`n"
+}
+
+DiagnosticBool(value) {
+    return value ? (IsChineseSystemLanguage() ? "是" : "Yes") : (IsChineseSystemLanguage() ? "否" : "No")
+}
+
+DiagnosticMissing() {
+    return IsChineseSystemLanguage() ? "未找到" : "Not found"
+}
+
+GetWatcherDiagnosticText() {
+    if (!HFE_WATCHER.WatcherPid)
+        return DiagnosticMissing()
+    if (ProcessExist(HFE_WATCHER.WatcherPid))
+        return "PID " HFE_WATCHER.WatcherPid
+    return (IsChineseSystemLanguage() ? "未运行，PID " : "Not running, PID ") HFE_WATCHER.WatcherPid
 }
 
 ToggleExplorerInfoTips(*) {

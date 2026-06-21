@@ -339,7 +339,11 @@ WriteMainPid(currentPid) {
 LaunchWatcher() {
 
     command := '"' A_AhkPath '" "' A_ScriptFullPath '" ' HFE_CFG.WATCHER_ARG ' ' GetOwnPid() ' "' HFE_CFG.STATE_FILE '"'
-    try Run command, , "Hide"
+    HFE_WATCHER.WatcherPid := 0
+    try {
+        Run command, , "Hide", &watcherPid
+        HFE_WATCHER.WatcherPid := watcherPid
+    }
 }
 
 GetOwnPid() {
