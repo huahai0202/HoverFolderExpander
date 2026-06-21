@@ -76,7 +76,9 @@ global HFE_WIN := {
     GWL_EXSTYLE: -20,
     WS_EX_TOOLWINDOW: 0x00000080,
     SW_RESTORE: 9,
-    SW_SHOWNORMAL: 1
+    SW_SHOWNORMAL: 1,
+    SEE_MASK_NOCLOSEPROCESS: 0x00000040,
+    SEE_MASK_NOZONECHECKS: 0x00800000
 }
 
 global HFE_STATE := {
@@ -150,9 +152,12 @@ global HFE_CACHE := {
 
 global HFE_OPEN := {
     ForegroundPidSet: Map(),
+    ForegroundTitlePart: "",
     ForegroundResultHwnd: 0,
     PendingForegroundPath: "",
+    PendingForegroundName: "",
     PendingForegroundExeName: "",
+    PendingForegroundProcessId: 0,
     PendingForegroundInitialPidSet: Map(),
     PendingForegroundUntilTick: 0
 }

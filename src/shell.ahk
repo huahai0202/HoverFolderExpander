@@ -376,9 +376,9 @@ OpenPath(path) {
         }
 
         PrepareShellForegroundOpen()
-        opened := ShellExecuteOpen(path)
-        if (opened && foregroundExeName)
-            BringOpenedFileToFront(path, foregroundExeName, foregroundInitialPidSet)
+        openResult := ShellExecuteOpen(path)
+        if (openResult.Opened)
+            BringOpenedFileToFront(path, foregroundExeName, foregroundInitialPidSet, openResult.ProcessId)
     }
 }
 
@@ -388,26 +388,39 @@ PrepareShellForegroundOpen() {
 
 ShellExecuteOpen(target) {
     if (!target)
-        return false
+        return { Opened: false, ProcessId: 0 }
 
-    result := DllCall("Shell32\ShellExecuteW",
-        "Ptr", 0,
-        "Str", "open",
-        "Str", target,
-        "Ptr", 0,
-        "Ptr", 0,
-        "Int", HFE_WIN.SW_SHOWNORMAL,
-        "Ptr")
-    return result > 32
+    verb := "open"
+    shellExecuteInfo := Buffer(A_PtrSize = 8 ? 112 : 60, 0)
+    NumPut("UInt", shellExecuteInfo.Size, shellExecuteInfo, 0)
+    NumPut("UInt", HFE_WIN.SEE_MASK_NOZONECHECKS | HFE_WIN.SEE_MASK_NOCLOSEPROCESS, shellExecuteInfo, 4)
+    NumPut("Ptr", StrPtr(verb), shellExecuteInfo, A_PtrSize = 8 ? 16 : 12)
+    NumPut("Ptr", StrPtr(target), shellExecuteInfo, A_PtrSize = 8 ? 24 : 16)
+    NumPut("Int", HFE_WIN.SW_SHOWNORMAL, shellExecuteInfo, A_PtrSize = 8 ? 48 : 28)
+
+    if (!DllCall("Shell32\ShellExecuteExW", "Ptr", shellExecuteInfo.Ptr, "Int"))
+        return { Opened: false, ProcessId: 0 }
+
+    processHandle := NumGet(shellExecuteInfo, A_PtrSize = 8 ? 104 : 56, "Ptr")
+    processId := 0
+    if (processHandle) {
+        try processId := DllCall("Kernel32\GetProcessId", "Ptr", processHandle, "UInt")
+        try DllCall("Kernel32\CloseHandle", "Ptr", processHandle, "Int")
+    }
+
+    return { Opened: true, ProcessId: processId }
 }
 
-BringOpenedFileToFront(targetPath, exeName, initialPidSet) {
+BringOpenedFileToFront(targetPath, exeName, initialPidSet, processId := 0) {
 
-    if (!targetPath || !exeName)
+    if (!targetPath)
         return
 
+    SplitPath(targetPath, &targetName)
     HFE_OPEN.PendingForegroundPath := targetPath
+    HFE_OPEN.PendingForegroundName := targetName
     HFE_OPEN.PendingForegroundExeName := exeName
+    HFE_OPEN.PendingForegroundProcessId := processId
     HFE_OPEN.PendingForegroundInitialPidSet := initialPidSet
     HFE_OPEN.PendingForegroundUntilTick := A_TickCount + HFE_CFG.OPEN_FOREGROUND_TIMEOUT_MS
     ScheduleOpenedFileForegroundRetry(HFE_CFG.OPEN_FOREGROUND_INITIAL_DELAY_MS)
@@ -422,12 +435,12 @@ TryBringPendingOpenedFileToFront(*) {
 
     targetPath := HFE_OPEN.PendingForegroundPath
     exeName := HFE_OPEN.PendingForegroundExeName
-    if (!targetPath || !exeName)
+    if (!targetPath)
         return
 
     profileTick := ProfileStart()
     try {
-        hwnd := FindTopWindowOfProcessName(exeName, HFE_OPEN.PendingForegroundInitialPidSet)
+        hwnd := FindOpenedFileForegroundWindow(targetPath, exeName, HFE_OPEN.PendingForegroundInitialPidSet, HFE_OPEN.PendingForegroundProcessId)
         if (hwnd) {
             ForceForegroundWindow(hwnd)
             ClearPendingOpenedFileForeground()
@@ -446,9 +459,30 @@ TryBringPendingOpenedFileToFront(*) {
 ClearPendingOpenedFileForeground() {
 
     HFE_OPEN.PendingForegroundPath := ""
+    HFE_OPEN.PendingForegroundName := ""
     HFE_OPEN.PendingForegroundExeName := ""
+    HFE_OPEN.PendingForegroundProcessId := 0
     HFE_OPEN.PendingForegroundInitialPidSet := Map()
     HFE_OPEN.PendingForegroundUntilTick := 0
+}
+
+FindOpenedFileForegroundWindow(targetPath, exeName, initialPidSet, processId := 0) {
+
+    if (processId) {
+        pidSet := Map(processId, true)
+        hwnd := FindTopWindowOfPidSet(pidSet)
+        if (hwnd)
+            return hwnd
+    }
+
+    if (exeName) {
+        hwnd := FindTopWindowOfProcessName(exeName, initialPidSet)
+        if (hwnd)
+            return hwnd
+    }
+
+    SplitPath(targetPath, &targetName)
+    return FindTopWindowByTitlePart(targetName)
 }
 
 GetForegroundTargetExeNameForPath(path) {
@@ -517,13 +551,13 @@ FindTopWindowOfProcessName(exeName, oldPidSet := 0) {
     if (IsObject(oldPidSet)) {
         newPidSet := SubtractPidSet(pidSet, oldPidSet)
         if (newPidSet.Count) {
-            hwnd := FindTopWindowOfPidSet(exeName, newPidSet)
+            hwnd := FindTopWindowOfPidSet(newPidSet)
             if (hwnd)
                 return hwnd
         }
     }
 
-    return FindTopWindowOfPidSet(exeName, pidSet)
+    return FindTopWindowOfPidSet(pidSet)
 }
 
 SubtractPidSet(pidSet, oldPidSet) {
@@ -536,7 +570,7 @@ SubtractPidSet(pidSet, oldPidSet) {
     return result
 }
 
-FindTopWindowOfPidSet(exeName, pidSet) {
+FindTopWindowOfPidSet(pidSet) {
 
     if (!pidSet.Count)
         return 0
@@ -550,6 +584,24 @@ FindTopWindowOfPidSet(exeName, pidSet) {
 
     hwnd := HFE_OPEN.ForegroundResultHwnd
     HFE_OPEN.ForegroundPidSet := Map()
+    HFE_OPEN.ForegroundResultHwnd := 0
+    return hwnd
+}
+
+FindTopWindowByTitlePart(titlePart) {
+
+    if (!titlePart)
+        return 0
+
+    HFE_OPEN.ForegroundTitlePart := StrLower(titlePart)
+    HFE_OPEN.ForegroundResultHwnd := 0
+
+    enumProc := CallbackCreate(OpenForegroundTitleEnumProc, "Fast", 2)
+    try DllCall("User32\EnumWindows", "Ptr", enumProc, "Ptr", 0, "Int")
+    CallbackFree(enumProc)
+
+    hwnd := HFE_OPEN.ForegroundResultHwnd
+    HFE_OPEN.ForegroundTitlePart := ""
     HFE_OPEN.ForegroundResultHwnd := 0
     return hwnd
 }
@@ -599,6 +651,30 @@ OpenForegroundEnumProc(hwnd, lParam) {
     pid := 0
     DllCall("User32\GetWindowThreadProcessId", "Ptr", hwnd, "UInt*", &pid, "UInt")
     if (pid && HFE_OPEN.ForegroundPidSet.Has(pid)) {
+        HFE_OPEN.ForegroundResultHwnd := hwnd
+        return 0
+    }
+
+    return 1
+}
+
+OpenForegroundTitleEnumProc(hwnd, lParam) {
+
+    if (!DllCall("User32\IsWindowVisible", "Ptr", hwnd, "Int"))
+        return 1
+
+    exStyle := DllCall("User32\GetWindowLongPtrW", "Ptr", hwnd, "Int", HFE_WIN.GWL_EXSTYLE, "Ptr")
+    if (exStyle & HFE_WIN.WS_EX_TOOLWINDOW)
+        return 1
+
+    titleLen := DllCall("User32\GetWindowTextLengthW", "Ptr", hwnd, "Int")
+    if (titleLen <= 0)
+        return 1
+
+    titleBuffer := Buffer((titleLen + 1) * 2, 0)
+    DllCall("User32\GetWindowTextW", "Ptr", hwnd, "Ptr", titleBuffer.Ptr, "Int", titleLen + 1, "Int")
+    title := StrLower(StrGet(titleBuffer, "UTF-16"))
+    if (InStr(title, HFE_OPEN.ForegroundTitlePart)) {
         HFE_OPEN.ForegroundResultHwnd := hwnd
         return 0
     }
