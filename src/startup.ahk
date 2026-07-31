@@ -86,7 +86,8 @@ StartMain() {
     RefreshQuickLookStatus()
     SetupTray()
     SetupPointerActionHooks()
-    LaunchWatcher()
+    EnsureWatcherAlive()
+    SetTimer EnsureWatcherAlive, HFE_CFG.WATCHER_HEALTH_CHECK_MS
     SetTimer WarmStartupCaches, -HFE_CFG.STARTUP_WARMUP_DELAY_MS
     SetTimer WatchMouse, HFE_CFG.POLL_MS
 }
@@ -96,6 +97,9 @@ StartWatcherMode() {
     A_IconHidden := true
     HFE_WATCHER.WatcherMainPid := A_Args.Length >= 2 ? Integer(A_Args[2]) : 0
     HFE_WATCHER.WatcherStateFile := A_Args.Length >= 3 ? A_Args[3] : HFE_CFG.STATE_FILE
+    HFE_WATCHER.WatcherMainProcessHandle := OpenProcessForLifetimeTracking(HFE_WATCHER.WatcherMainPid)
+    if (!HFE_WATCHER.WatcherMainProcessHandle)
+        ExitApp
     OnExit CleanupWatcher
     SetupWatcherPointerActionHooks()
     SetTimer WatchNativeMenuTarget, HFE_CFG.POLL_MS
@@ -339,10 +343,50 @@ WriteMainPid(currentPid) {
 LaunchWatcher() {
 
     command := '"' A_AhkPath '" "' A_ScriptFullPath '" ' HFE_CFG.WATCHER_ARG ' ' GetOwnPid() ' "' HFE_CFG.STATE_FILE '"'
+    CloseWatcherProcessHandle()
     HFE_WATCHER.WatcherPid := 0
+    HFE_WATCHER.WatcherLastLaunchTick := A_TickCount
     try {
         Run command, , "Hide", &watcherPid
         HFE_WATCHER.WatcherPid := watcherPid
+        HFE_WATCHER.WatcherProcessHandle := OpenProcessForLifetimeTracking(watcherPid)
+    }
+}
+
+EnsureWatcherAlive(*) {
+
+    if (IsWatcherAlive())
+        return
+    if (HFE_WATCHER.WatcherLastLaunchTick
+        && A_TickCount - HFE_WATCHER.WatcherLastLaunchTick < HFE_CFG.WATCHER_RESTART_DELAY_MS)
+        return
+    LaunchWatcher()
+}
+
+IsWatcherAlive() {
+    if (HFE_WATCHER.WatcherProcessHandle)
+        return IsTrackedProcessAlive(HFE_WATCHER.WatcherProcessHandle)
+    return HFE_WATCHER.WatcherPid && ProcessExist(HFE_WATCHER.WatcherPid)
+}
+
+OpenProcessForLifetimeTracking(pid) {
+    if (!pid)
+        return 0
+    try return DllCall("Kernel32\OpenProcess", "UInt", HFE_WIN.SYNCHRONIZE, "Int", false, "UInt", pid, "Ptr")
+    return 0
+}
+
+IsTrackedProcessAlive(processHandle) {
+    if (!processHandle)
+        return false
+    try return DllCall("Kernel32\WaitForSingleObject", "Ptr", processHandle, "UInt", 0, "UInt") = HFE_WIN.WAIT_TIMEOUT
+    return false
+}
+
+CloseWatcherProcessHandle() {
+    if (HFE_WATCHER.WatcherProcessHandle) {
+        try DllCall("Kernel32\CloseHandle", "Ptr", HFE_WATCHER.WatcherProcessHandle, "Int")
+        HFE_WATCHER.WatcherProcessHandle := 0
     }
 }
 
@@ -352,6 +396,7 @@ GetOwnPid() {
 
 CleanupMain(*) {
 
+    SetTimer EnsureWatcherAlive, 0
     FlushMenuEntryDiskCache()
     FlushShortcutIconPathDiskCache()
     ClearWatcherState()
@@ -359,6 +404,7 @@ CleanupMain(*) {
     CleanupDesktopListViewRemoteBuffer()
     DestroyIconHandleCache()
     FlushPerformanceProfile()
+    CloseWatcherProcessHandle()
     try FileDelete HFE_CFG.PID_FILE
     if (HFE_STATE.MainMutexHandle) {
         try DllCall("ReleaseMutex", "Ptr", HFE_STATE.MainMutexHandle, "Int")
@@ -368,13 +414,17 @@ CleanupMain(*) {
 }
 
 CleanupWatcher(*) {
+    if (HFE_WATCHER.WatcherMainProcessHandle) {
+        try DllCall("Kernel32\CloseHandle", "Ptr", HFE_WATCHER.WatcherMainProcessHandle, "Int")
+        HFE_WATCHER.WatcherMainProcessHandle := 0
+    }
     CleanupDesktopListViewRemoteBuffer()
     FlushPerformanceProfile()
 }
 
 WatchNativeMenuTarget() {
 
-    if (HFE_WATCHER.WatcherMainPid && !ProcessExist(HFE_WATCHER.WatcherMainPid))
+    if (!IsTrackedProcessAlive(HFE_WATCHER.WatcherMainProcessHandle))
         ExitApp
 
     state := ReadWatcherState()
@@ -416,8 +466,25 @@ WatchNativeMenuTarget() {
         HFE_WATCHER.WatcherLastClosePath := closeKey
         HFE_WATCHER.WatcherLastCloseTick := A_TickCount
         HFE_WATCHER.WatcherNextHitTestTick := A_TickCount + HFE_CFG.WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS
-        Send "{Esc}"
+        DismissWatchedMenu(state)
     }
+}
+
+DismissWatchedMenu(state) {
+    if (!state || !state.OwnerHwnd || !HFE_WATCHER.WatcherMainPid)
+        return
+
+    ownerPid := 0
+    try DllCall("User32\GetWindowThreadProcessId", "Ptr", state.OwnerHwnd, "UInt*", &ownerPid, "UInt")
+    if (ownerPid != HFE_WATCHER.WatcherMainPid)
+        return
+
+    try DllCall("User32\PostMessageW",
+        "Ptr", state.OwnerHwnd,
+        "UInt", HFE_WIN.WM_CANCELMODE,
+        "Ptr", 0,
+        "Ptr", 0,
+        "Int")
 }
 
 MouseOverNativeMenu() {
@@ -440,7 +507,13 @@ IsNativeMenuWindow(hwnd) {
     if (!hwnd)
         return false
 
-    try return WinGetClass("ahk_id " hwnd) = "#32768"
+    try {
+        if (WinGetClass("ahk_id " hwnd) != "#32768")
+            return false
+        if (HFE_WATCHER.WatcherMainPid)
+            return WinGetPID("ahk_id " hwnd) = HFE_WATCHER.WatcherMainPid
+        return true
+    }
     return false
 }
 
@@ -484,7 +557,7 @@ WriteWatcherState(folderPath, rect := false) {
     if (rect)
         rectLine := rect.Left "|" rect.Top "|" rect.Right "|" rect.Bottom
 
-    stateText := folderPath "`n" rectLine
+    stateText := folderPath "`n" rectLine "`n" Integer(A_ScriptHwnd)
     tempFile := HFE_CFG.STATE_FILE "." GetOwnPid() ".tmp"
     try FileDelete tempFile
     try {
@@ -536,7 +609,12 @@ ReadWatcherState() {
             }
         }
 
-        cachedState := { Path: path, Rect: rect }
+        ownerHwnd := 0
+        ownerLine := lines.Length >= 3 ? Trim(lines[3], "`r`n`t ") : ""
+        if (ownerLine != "" && IsInteger(ownerLine))
+            ownerHwnd := Integer(ownerLine)
+
+        cachedState := { Path: path, Rect: rect, OwnerHwnd: ownerHwnd }
         return cachedState
     } catch {
         cachedSignature := ""

@@ -218,7 +218,7 @@ DiagnosticMissing() {
 GetWatcherDiagnosticText() {
     if (!HFE_WATCHER.WatcherPid)
         return DiagnosticMissing()
-    if (ProcessExist(HFE_WATCHER.WatcherPid))
+    if (IsWatcherAlive())
         return "PID " HFE_WATCHER.WatcherPid
     return (IsChineseSystemLanguage() ? "未运行，PID " : "Not running, PID ") HFE_WATCHER.WatcherPid
 }

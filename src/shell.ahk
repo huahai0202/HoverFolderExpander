@@ -617,7 +617,6 @@ CollectProcessPidsByName(exeName) {
     pidOffset := 8
     heapOffset := (A_PtrSize = 8) ? 16 : 12
     exeNameOffset := heapOffset + A_PtrSize + 20
-    entrySize := exeNameOffset + 260 * 2
     entrySize := (A_PtrSize = 8) ? 568 : 556
     entry := Buffer(entrySize)
     NumPut("UInt", entrySize, entry, 0)

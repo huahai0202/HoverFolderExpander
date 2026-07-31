@@ -9,7 +9,7 @@ SetupWatcherPointerActionHooks() {
 WatcherRecordPointerAction(*) {
     state := ReadWatcherState()
     if (state && state.Rect && MouseInsideRect(state.Rect, 8)) {
-        Send "{Esc}"
+        DismissWatchedMenu(state)
     }
 }
 
@@ -256,6 +256,7 @@ ShowFolderMenu(folderPath, iconRect := false) {
         }
 
         WriteWatcherState(folderPath, iconRect)
+        EnsureWatcherAlive()
         SetupMenuMouseHook()
         ProfileEnd("menu.create", profileTick, folderPath)
         profileTick := 0
