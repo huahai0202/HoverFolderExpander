@@ -12,7 +12,7 @@ An AutoHotkey **v2** desktop utility with `HoverFolderExpander.ahk` as the only 
 - **Syntax-check without starting:** `AutoHotkey.exe HoverFolderExpander.ahk --validate` — `IsValidateMode()` parses this and `ExitApp`s before any timers/hooks fire. Use this after non-trivial edits to confirm the script still loads.
 - **Reload after edits:** right-click tray → `Reload` / `重新加载`. There is no hot-reload beyond AHK's own reload.
 - **Performance profiling:** launch with env `HFE_PROFILE=1` to write aggregated per-metric stats to `%TEMP%\HoverFolderExpander.perf.log` (off by default to keep the polling hot path cheap).
-- **Cache files** live under `%TEMP%` (`HoverFolderExpander.menu.txt` is the inter-process state file, plus menu/shortcut-icon-path caches). Tray items open them.
+- **State/PID files** live under `%TEMP%`: `HoverFolderExpander.menu.txt` is the inter-process state file, `HoverFolderExpander.main.pid` the single-instance PID file, and the perf log (when profiling). **Disk caches** (menu-entry + shortcut-icon-path TSVs) live under `%LOCALAPPDATA%\HoverFolderExpander\`. Tray items flush then open them.
 
 ## Architecture
 
@@ -21,9 +21,9 @@ An AutoHotkey **v2** desktop utility with `HoverFolderExpander.ahk` as the only 
 The script runs as **two processes** from the same entry script, selected by command-line arg:
 
 - **Main process** (`StartMain`): owns the hover-detection poll loop (`WatchMouse` every `POLL_MS`), builds and shows menus, owns all caches, the tray, and the single-instance mutex.
-- **Watcher process** (`--watcher` arg → `StartWatcherMode`): launched by `LaunchWatcher()` with the main PID and shared state file path as args. It runs `WatchNativeMenuTarget` on a poll loop and sends `{Esc}` to dismiss our menu when the mouse leaves it (moves onto a native menu, back onto the source desktop icon, or off into empty space). It self-exits when the main PID disappears. It is hidden (`A_IconHidden := true`).
+- **Watcher process** (`--watcher` arg → `StartWatcherMode`): launched by `LaunchWatcher()` with the main PID and shared state file path as args. It runs `WatchNativeMenuTarget` on a poll loop and posts `WM_CANCELMODE` to the main process's owner window (`DismissWatchedMenu`) to dismiss our menu when the mouse leaves it (moves onto a native menu, back onto the source desktop icon, or off into empty space). A `~LButton` hotkey (`WatcherRecordPointerAction`) also dismisses it if the mouse is still over the source icon when clicked. It self-exits when the main PID disappears. It is hidden (`A_IconHidden := true`).
 
-The two communicate **only through the state file** (`HFE_CFG.STATE_FILE`, written by `WriteWatcherState` / `ClearWatcherState`, read by `ReadWatcherState`) — there is no direct IPC. This split exists because AHK's `Menu.Show` is modal/blocking on the main process, so a second process is needed to observe the desktop while a menu is up.
+The two communicate **only through the state file** (`HFE_CFG.STATE_FILE`, written by `WriteWatcherState` / `ClearWatcherState`, read by `ReadWatcherState`) — there is no direct IPC. This split exists because AHK's `Menu.Show` is modal/blocking on the main process, so a second process is needed to observe the desktop while a menu is up. The main process supervises the watcher: `EnsureWatcherAlive` relaunches it on a `WATCHER_HEALTH_CHECK_MS` timer if it dies.
 
 ### Single-instance
 
@@ -39,7 +39,7 @@ The poll loop (`WatchMouse`) hit-tests the desktop ListView, resolves the icon n
 
 `ShowFolderMenu` builds the **root menu eagerly** and **submenus lazily**: submenus start with a placeholder item (`AddLazyMenuPlaceholder`) and are populated only when Windows sends `WM_INITMENUPOPUP` (0x0117, handled by `HandleInitMenuPopup` → `PopulateFolderMenu`). This keeps deep cascades cheap. Other menu messages handled via `OnMessage`: `WM_MENUSELECT` (0x011F) and `WM_MENUCHAR` (0x0120).
 
-While a menu is shown, a **low-level mouse hook** (`SetupMenuMouseHook` / `MenuMouseHookProc`) drives folder-open-on-click, click-suppression (`MENU_MOUSE_SUPPRESS_MS`), QuickLook preview-on-hover (`TryUpdatePreviewPathFromMenuPoint`), and hover-triggered submenu behavior. `HFE_MENU` tracks `hMenu`/position → real path maps (`MenuPreviewByKey`, `MenuOpenOnClickByKey`, `LazyMenuByHandle`) since AHK menu callbacks only give back names/positions, not paths.
+While a menu is shown, a **thread-local message-filter hook** (`SetupMenuMouseHook` / `MenuMouseHookProc`, `WH_MSGFILTER`) drives folder-open-on-click and click-suppression (`MENU_MOUSE_SUPPRESS_MS`), and a `~LButton` hotkey (`RecordPointerAction`) suppresses hover while dragging. QuickLook preview-on-hover (`TryUpdatePreviewPathFromMenuPoint`) and `WM_MENUSELECT`-driven selection tracking (`HandleMenuSelect`) map menu points to real paths. `HFE_MENU` tracks `hMenu`/position → real path maps (`MenuPreviewByKey`, `MenuOpenOnClickByKey`, `MenuFolderByHandle`, `LazyMenuByHandle`) since AHK menu callbacks only give back names/positions, not paths.
 
 `MAX_ITEMS_PER_MENU` triggers pagination via `Next page` items (`AddPageNavigationItem`); `MAX_DEPTH` caps cascade depth. `WM_MENUCHAR` handles QuickLook for the active menu page.
 
@@ -52,7 +52,7 @@ While a menu is shown, a **low-level mouse hook** (`SetupMenuMouseHook` / `MenuM
 - `src\menu.ahk`: menu construction/lifecycle, lazy submenus, menu hooks.
 - `src\cache.ahk`: menu-entry and shortcut-icon path disk caches.
 - `src\shell.ahk`: QuickLook detection/preview, ShellExecute/opening, foreground activation, shell icon helpers, path utilities.
-- `src\tray.ahk`: tray menu setup, toggles, startup shortcut, QuickLook status item.
+- `src\tray.ahk`: tray menu setup, toggles (Enabled, Start with Windows, Explorer InfoTips), cache-file openers, diagnostics, QuickLook status item.
 - `src\text.ahk`: localized tray/menu text.
 
 ### Caching (in-memory + disk)
