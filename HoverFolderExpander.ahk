@@ -13,17 +13,21 @@ global HFE_CFG := {
     POINTER_BLOCK_MS: 900,
     CONTEXT_BLOCK_MS: 900,
     MAX_ITEMS_PER_MENU: 45,
+    MENU_LABEL_MAX_WIDTH: 28,
+    MENU_LABEL_HIDDEN_EXTS: Map(".lnk", true, ".url", true, ".exe", true),
     MAX_DEPTH: 5,
     MENU_ICON_SIZE: 16,
     MENU_MOUSE_SUPPRESS_MS: 500,
     MENU_OPEN_CLICK_DEBOUNCE_MS: 300,
     OPEN_PATH_DEBOUNCE_MS: 700,
+    QUICKLOOK_DETECT_TTL_MS: 10000,
     DESKTOP_HIT_CACHE_MS: 280,
     DESKTOP_RESOLVE_CACHE_TTL_MS: 3000,
     DESKTOP_RESOLVE_CACHE_LIMIT: 256,
     DESKTOP_SCOPE_SIGNATURE_CACHE_MS: 500,
     WATCHER_HEALTH_CHECK_MS: 500,
     WATCHER_RESTART_DELAY_MS: 1000,
+    WATCHER_RESTART_MAX_DELAY_MS: 30000,
     WATCHER_CLOSE_REPEAT_MS: 300,
     WATCHER_OUTSIDE_HIT_TEST_THROTTLE_MS: 650,
     DESKTOP_REMOTE_BUFFER_BYTES: 4096,
@@ -52,6 +56,7 @@ global HFE_CFG := {
     OPEN_FOREGROUND_INITIAL_DELAY_MS: 80,
     OPEN_FOREGROUND_RETRY_MS: 120,
     OPEN_FOREGROUND_TIMEOUT_MS: 5000,
+    OPEN_FOREGROUND_RETRY_MAX_MS: 600,
     PATH_SPECIFIC_ICON_EXTS: Map(".exe", true, ".lnk", true, ".ico", true, ".url", true),
     SHORTCUT_ICON_EXTS: Map(".lnk", true, ".url", true),
     MAIN_MUTEX_NAME: "Local\HoverFolderExpander.Main",
@@ -96,6 +101,7 @@ global HFE_STATE := {
     MainMutexHandle: 0,
     QuickLookExePath: "",
     QuickLookAvailable: false,
+    QuickLookCheckedAt: 0,
     LastOpenPathKey: "",
     LastOpenPathTick: 0
 }
@@ -121,6 +127,7 @@ global HFE_WATCHER := {
     WatcherPid: 0,
     WatcherProcessHandle: 0,
     WatcherLastLaunchTick: 0,
+    WatcherLaunchAttempts: 0,
     WatcherMainPid: 0,
     WatcherMainProcessHandle: 0,
     WatcherStateFile: "",
@@ -167,7 +174,8 @@ global HFE_OPEN := {
     PendingForegroundExeName: "",
     PendingForegroundProcessId: 0,
     PendingForegroundInitialPidSet: Map(),
-    PendingForegroundUntilTick: 0
+    PendingForegroundUntilTick: 0,
+    PendingForegroundRetryMs: 0
 }
 
 global HFE_PERF := {

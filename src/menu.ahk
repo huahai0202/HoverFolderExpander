@@ -98,20 +98,12 @@ MenuMouseHookProc(nCode, wParam, lParam) {
 }
 
 QueueOpenFolderFromCurrentMenuClick() {
-    path := GetFolderPathFromCurrentMenuClick()
+    path := GetFolderPathFromMenuPoint()
     if (!path)
         return false
 
     QueueMenuFolderOpen(path)
     return true
-}
-
-GetFolderPathFromCurrentMenuClick() {
-
-    if (!HFE_MENU.MenuShowing)
-        return ""
-
-    return GetFolderPathFromMenuPoint()
 }
 
 QueueMenuFolderOpen(path) {
@@ -138,6 +130,16 @@ DismissActiveMenu() {
     try ended := DllCall("User32\EndMenu", "Int")
     if (!ended) {
         try Send "{Esc}"
+    }
+}
+
+DestroyActiveMenuHandles() {
+
+    for menuObj in HFE_MENU.ActiveMenus {
+        hMenu := 0
+        try hMenu := menuObj.Handle
+        if (hMenu)
+            try DllCall("User32\DestroyMenu", "Ptr", hMenu, "Int")
     }
 }
 
@@ -213,8 +215,7 @@ ShouldBlockHoverForContextMenu() {
 }
 
 NativeMenuVisible() {
-    try return WinGetList("ahk_class #32768").Length > 0
-    return false
+    return DllCall("User32\FindWindowExW", "Ptr", 0, "Ptr", 0, "Str", "#32768", "Ptr", 0, "Ptr") != 0
 }
 
 ResetHoverState() {
@@ -265,6 +266,7 @@ ShowFolderMenu(folderPath, iconRect := false) {
     } catch {
     } finally {
         CleanupMenuMouseHook()
+        DestroyActiveMenuHandles()
         HFE_MENU.ActiveMenus := []
         HFE_MENU.LazyMenuByHandle := Map()
         HFE_MENU.MenuPreviewByKey := Map()
@@ -351,7 +353,7 @@ PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
         folderCount := entries.Folders.Length
         isFolder := itemNumber <= folderCount
         entry := isFolder ? entries.Folders[itemNumber] : entries.Files[itemNumber - folderCount]
-        label := EscapeMenuText(entry.Name)
+        label := MakeMenuLabel(entry.Name)
 
         if (isFolder) {
             if (depth < HFE_CFG.MAX_DEPTH) {
@@ -439,8 +441,7 @@ HandleMenuSelect(wParam, lParam, msg, hwnd) {
         return
     }
 
-    fallbackKey := MenuPreviewKey("pos", lParam, itemValue)
-    HFE_MENU.CurrentPreviewPath := HFE_MENU.MenuPreviewByKey.Has(fallbackKey) ? HFE_MENU.MenuPreviewByKey[fallbackKey] : ""
+    HFE_MENU.CurrentPreviewPath := ""
 }
 
 HandleMenuChar(wParam, lParam, msg, hwnd) {
@@ -514,6 +515,60 @@ GetMenuPositionByItemId(hMenu, itemId) {
     }
 
     return -1
+}
+
+MakeMenuLabel(name) {
+
+    limit := HFE_CFG.MENU_LABEL_MAX_WIDTH
+    name := StripMenuLabelHiddenExt(name)
+    length := StrLen(name)
+    if (limit <= 3 || MenuLabelDisplayWidth(name) <= limit)
+        return EscapeMenuText(name)
+
+    budget := limit - 2
+    headBudget := Ceil(budget / 2)
+    tailBudget := budget - headBudget
+
+    used := 0
+    i := 1
+    while (i <= length) {
+        w := Ord(SubStr(name, i, 1)) > 0xFF ? 2 : 1
+        if (used + w > headBudget)
+            break
+        used += w
+        i += 1
+    }
+    head := SubStr(name, 1, i - 1)
+
+    used := 0
+    j := length
+    while (j >= i) {
+        w := Ord(SubStr(name, j, 1)) > 0xFF ? 2 : 1
+        if (used + w > tailBudget)
+            break
+        used += w
+        j -= 1
+    }
+    tail := SubStr(name, j + 1)
+
+    return EscapeMenuText(head "…" tail)
+}
+
+StripMenuLabelHiddenExt(name) {
+
+    ext := GetFileExtensionWithDot(name)
+    if (!ext || !HFE_CFG.MENU_LABEL_HIDDEN_EXTS.Has(StrLower(ext)))
+        return name
+
+    stripped := SubStr(name, 1, StrLen(name) - StrLen(ext))
+    return stripped != "" ? stripped : name
+}
+
+MenuLabelDisplayWidth(text) {
+    width := 0
+    Loop Parse text
+        width += Ord(A_LoopField) > 0xFF ? 2 : 1
+    return width
 }
 
 EscapeMenuText(text) {

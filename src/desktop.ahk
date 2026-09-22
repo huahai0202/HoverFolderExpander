@@ -362,14 +362,23 @@ ResolveDesktopFolderUncached(itemName) {
 
         linkCandidates := []
         linkCandidates.Push(desktopDir "\" itemName)
-        if (!RegExMatch(itemName, "i)\.lnk$"))
+        if (!RegExMatch(itemName, "i)\.(lnk|url)$")) {
             linkCandidates.Push(desktopDir "\" itemName ".lnk")
+            linkCandidates.Push(desktopDir "\" itemName ".url")
+        }
 
         for linkPath in linkCandidates {
-            if (!FileExist(linkPath) || !RegExMatch(linkPath, "i)\.lnk$"))
+            if (!FileExist(linkPath))
                 continue
 
-            targetPath := GetShortcutTarget(linkPath)
+            targetPath := ""
+            if (RegExMatch(linkPath, "i)\.lnk$"))
+                targetPath := GetShortcutTarget(linkPath)
+            else if (RegExMatch(linkPath, "i)\.url$"))
+                targetPath := GetUrlShortcutTarget(linkPath)
+            else
+                continue
+
             if (targetPath && DirExist(targetPath) && !IsHiddenOrSystem(targetPath))
                 return { Path: targetPath, Source: "shortcut" }
         }
@@ -471,4 +480,71 @@ GetShortcutTarget(linkPath) {
     } catch {
         return ""
     }
+}
+
+GetUrlShortcutTarget(urlPath) {
+
+    url := ""
+    try url := IniRead(urlPath, "InternetShortcut", "URL", "")
+    if (!url)
+        return ""
+
+    if (RegExMatch(url, "i)^file:///")) {
+        path := DecodeUrlEscapedPath(SubStr(url, 9))
+        return StrReplace(path, "/", "\")
+    }
+
+    if (RegExMatch(url, "i)^file://")) {
+        path := DecodeUrlEscapedPath(SubStr(url, 8))
+        return "\\" StrReplace(path, "/", "\")
+    }
+
+    return ""
+}
+
+DecodeUrlEscapedPath(text) {
+
+    if (!InStr(text, "%"))
+        return text
+
+    out := Buffer(StrLen(text) * 2, 0)
+    written := 0
+    i := 1
+    length := StrLen(text)
+    while (i <= length) {
+        char := SubStr(text, i, 1)
+        if (char = "%" && i + 2 <= length
+            && IsUrlHexDigit(SubStr(text, i + 1, 1)) && IsUrlHexDigit(SubStr(text, i + 2, 1))) {
+            NumPut("UChar", Integer("0x" SubStr(text, i + 1, 2)), out, written)
+            written += 1
+            i += 3
+        } else if (Ord(char) < 128) {
+            NumPut("UChar", Ord(char), out, written)
+            written += 1
+            i += 1
+        } else {
+            byteCount := 0
+            try {
+                needed := StrPut(char, "UTF-8")
+                encoded := Buffer(needed, 0)
+                StrPut(char, encoded, "UTF-8")
+                Loop needed - 1 {
+                    NumPut("UChar", NumGet(encoded, A_Index - 1, "UChar"), out, written)
+                    written += 1
+                    byteCount += 1
+                }
+            }
+            if (!byteCount) {
+                NumPut("UChar", Ord("?"), out, written)
+                written += 1
+            }
+            i += 1
+        }
+    }
+
+    return StrGet(out.Ptr, written, "UTF-8")
+}
+
+IsUrlHexDigit(char) {
+    return char ~= "^[0-9A-Fa-f]$"
 }

@@ -23,7 +23,7 @@ The script runs as **two processes** from the same entry script, selected by com
 - **Main process** (`StartMain`): owns the hover-detection poll loop (`WatchMouse` every `POLL_MS`), builds and shows menus, owns all caches, the tray, and the single-instance mutex.
 - **Watcher process** (`--watcher` arg → `StartWatcherMode`): launched by `LaunchWatcher()` with the main PID and shared state file path as args. It runs `WatchNativeMenuTarget` on a poll loop and posts `WM_CANCELMODE` to the main process's owner window (`DismissWatchedMenu`) to dismiss our menu when the mouse leaves it (moves onto a native menu, back onto the source desktop icon, or off into empty space). A `~LButton` hotkey (`WatcherRecordPointerAction`) also dismisses it if the mouse is still over the source icon when clicked. It self-exits when the main PID disappears. It is hidden (`A_IconHidden := true`).
 
-The two communicate **only through the state file** (`HFE_CFG.STATE_FILE`, written by `WriteWatcherState` / `ClearWatcherState`, read by `ReadWatcherState`) — there is no direct IPC. This split exists because AHK's `Menu.Show` is modal/blocking on the main process, so a second process is needed to observe the desktop while a menu is up. The main process supervises the watcher: `EnsureWatcherAlive` relaunches it on a `WATCHER_HEALTH_CHECK_MS` timer if it dies.
+The two communicate **only through the state file** (`HFE_CFG.STATE_FILE`, written by `WriteWatcherState` / `ClearWatcherState`, read by `ReadWatcherState`) — there is no direct IPC. This split exists because AHK's `Menu.Show` is modal/blocking on the main process, so a second process is needed to observe the desktop while a menu is up. The main process supervises the watcher: `EnsureWatcherAlive` relaunches it on a `WATCHER_HEALTH_CHECK_MS` timer if it dies, with exponential backoff (`GetWatcherRestartDelayMs`, capped at `WATCHER_RESTART_MAX_DELAY_MS`) so a broken launch path does not spin.
 
 ### Single-instance
 
@@ -33,7 +33,7 @@ The two communicate **only through the state file** (`HFE_CFG.STATE_FILE`, writt
 
 Desktop icons live in `explorer.exe`'s `SysListView32` (`GetDesktopListViewHwnd` → `FindDesktopListViewInWindow`). To read an icon's name/rect, the script does **cross-process memory** work: `OpenProcess` on explorer, `VirtualAllocEx` a remote buffer, send `LVM_GETITEMRECT` / `LVM_GETITEMTEXT` with pointers into that buffer, then `ReadProcessMemory` back. `HFE_DESKTOP` caches the explorer process handle and remote buffer (`GetDesktopListViewRemoteContext` / `CleanupDesktopListViewRemoteBuffer`) to avoid re-allocating per poll. `LVITEM` struct offsets are computed once (`GetLvItemTextPtrOffset` etc.). This is the most fragile, platform-specific part of the code.
 
-The poll loop (`WatchMouse`) hit-tests the desktop ListView, resolves the icon name to a real path (`ResolveDesktopFolder` — handles both real folders and `.lnk`/`.url` shortcuts via `GetShortcutTarget`), and after `HOVER_MS` of stable hover calls `ShowFolderMenu`.
+The poll loop (`WatchMouse`) hit-tests the desktop ListView, resolves the icon name to a real path (`ResolveDesktopFolder` — handles both real folders and `.lnk`/`.url` shortcuts via `GetShortcutTarget` / `GetUrlShortcutTarget`), and after `HOVER_MS` of stable hover calls `ShowFolderMenu`.
 
 ### Menu lifecycle and lazy population
 
@@ -41,7 +41,9 @@ The poll loop (`WatchMouse`) hit-tests the desktop ListView, resolves the icon n
 
 While a menu is shown, a **thread-local message-filter hook** (`SetupMenuMouseHook` / `MenuMouseHookProc`, `WH_MSGFILTER`) drives folder-open-on-click and click-suppression (`MENU_MOUSE_SUPPRESS_MS`), and a `~LButton` hotkey (`RecordPointerAction`) suppresses hover while dragging. QuickLook preview-on-hover (`TryUpdatePreviewPathFromMenuPoint`) and `WM_MENUSELECT`-driven selection tracking (`HandleMenuSelect`) map menu points to real paths. `HFE_MENU` tracks `hMenu`/position → real path maps (`MenuPreviewByKey`, `MenuOpenOnClickByKey`, `MenuFolderByHandle`, `LazyMenuByHandle`) since AHK menu callbacks only give back names/positions, not paths.
 
-`MAX_ITEMS_PER_MENU` triggers pagination via `Next page` items (`AddPageNavigationItem`); `MAX_DEPTH` caps cascade depth. `WM_MENUCHAR` handles QuickLook for the active menu page.
+`MAX_ITEMS_PER_MENU` triggers pagination via `Next page` items (`AddPageNavigationItem`); `MAX_DEPTH` caps cascade depth. `WM_MENUCHAR` handles QuickLook for the active menu page. Display labels first strip shortcut extensions listed in `MENU_LABEL_HIDDEN_EXTS` (`.lnk`/`.url`/`.exe`, matching Explorer's icon labels) via `StripMenuLabelHiddenExt`, then middle-ellipsize by display width (`MakeMenuLabel`, capped at `MENU_LABEL_MAX_WIDTH` where ASCII counts 1 and wide/CJK chars count 2, real-file extension preserved) so one long filename cannot blow up the menu width — path mapping is position-based, so label rewriting never affects which file opens.
+
+AHK v2 does **not** destroy the underlying `HMENU` when a `Menu` object is released, so after every dismissal `ShowFolderMenu`'s `finally` block calls `DestroyActiveMenuHandles()` (`DestroyMenu` on each handle in `HFE_MENU.ActiveMenus`) — otherwise every hover would leak USER objects until process exit.
 
 ### Module layout
 
@@ -59,15 +61,15 @@ While a menu is shown, a **thread-local message-filter hook** (`SetupMenuMouseHo
 
 The script does a lot of opportunistic caching to keep the poll loop and first-open fast. Everything is grouped under `HFE_CACHE`:
 
-- **Menu entry cache** (`CollectMenuEntries` + signature): keyed by path + a content signature (folder/file counts + name hash) so stale entries are detected. Persisted to disk (`MENU_ENTRY_DISK_CACHE_VERSION`) with delayed/atomic writes (`WriteAtomicCacheFile`, `ScheduleMenuEntryDiskCacheFlush`).
+- **Menu entry cache** (`CollectMenuEntries`): fast path trusts the folder's own mtime/size signature (`GetFileSignature`, one cheap call) so a warm open does **no** directory enumeration; only when that `BaseSignature` changes does it rescan and compute the content signature (folder/file counts + name hash). Persisted to disk (`MENU_ENTRY_DISK_CACHE_VERSION`, TSV with optional `BaseSignature` 4th field) with delayed/atomic writes (`WriteAtomicCacheFile`, `ScheduleMenuEntryDiskCacheFlush`).
 - **Shortcut icon path cache**: persistent list of `.lnk`/`.url` whose real icons should be warmed at startup.
-- **Shell icon handles** (`HFE_ICON.IconHandleCache`) and **path-specific icon cache keys** (`GetPathShellIconCacheKey`). Icons for `.exe`/`.lnk`/`.ico`/`.url` are resolved by path; others by extension (`GetGenericShellIconHandle`). Shortcut icons may be resolved immediately or queued for background warmup (`QueueShortcutIconWarmup` / `WarmNextShortcutIconCacheEntry`).
+- **Shell icon handles** (`HFE_ICON.IconHandleCache`) and **path-specific icon cache keys** (`GetPathShellIconCacheKey`). Icons for `.exe`/`.lnk`/`.ico`/`.url` are resolved by path; others by extension (`GetGenericShellIconHandle`). Path-specific icons are **never resolved synchronously during menu build**: first encounter shows the generic extension icon and queues background warmup (`QueueShortcutIconWarmup` / `WarmNextShortcutIconCacheEntry`), later opens hit the cache — the only exception is a `.lnk` with a missing target, which resolves immediately so broken shortcuts get their real icon.
 - **Desktop resolve cache** (`HFE_CACHE.DesktopResolveCache`): icon-name → path resolution with a scope signature so it invalidates when the desktop dir set changes.
 - All caches have explicit limits and `Trim*` functions; cache key arrays are kept alongside maps for LRU-style trimming (`TrimCacheToLimit`).
 
 ### Startup warmup
 
-To avoid a stutter on first hover, `WarmStartupCaches` (fired `STARTUP_WARMUP_DELAY_MS` after launch) runs a **stepped** warmup: ListView remote buffer, disk menu cache, queued shortcut icon warmups, then iterative Shell-icon and per-desktop-folder menu-entry warmups. Each stepper reschedules itself with `SetTimer …, -STEP_MS` so it never blocks the poll loop and yields while a menu is showing.
+To avoid a stutter on first hover, `WarmStartupCaches` (fired `STARTUP_WARMUP_DELAY_MS` after launch) runs a **stepped** warmup: QuickLook detection (WMI, throttled by `QUICKLOOK_DETECT_TTL_MS`), ListView remote buffer, disk menu cache, queued shortcut icon warmups, then iterative Shell-icon and per-desktop-folder menu-entry warmups. Each stepper reschedules itself with `SetTimer …, -STEP_MS` so it never blocks the poll loop and yields while a menu is showing.
 
 ## Code conventions
 

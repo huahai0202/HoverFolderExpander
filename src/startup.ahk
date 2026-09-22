@@ -83,7 +83,6 @@ StartMain() {
     OnMessage(0x011F, HandleMenuSelect)
     OnMessage(0x0120, HandleMenuChar)
     OnExit CleanupMain
-    RefreshQuickLookStatus()
     SetupTray()
     SetupPointerActionHooks()
     EnsureWatcherAlive()
@@ -106,6 +105,7 @@ StartWatcherMode() {
 }
 
 WarmStartupCaches(*) {
+    try RefreshQuickLookStatus()
     try WarmDesktopListViewCache()
     try EnsureMenuEntryDiskCacheLoaded()
     try QueueCachedShortcutIconWarmups()
@@ -346,6 +346,7 @@ LaunchWatcher() {
     CloseWatcherProcessHandle()
     HFE_WATCHER.WatcherPid := 0
     HFE_WATCHER.WatcherLastLaunchTick := A_TickCount
+    HFE_WATCHER.WatcherLaunchAttempts += 1
     try {
         Run command, , "Hide", &watcherPid
         HFE_WATCHER.WatcherPid := watcherPid
@@ -355,12 +356,19 @@ LaunchWatcher() {
 
 EnsureWatcherAlive(*) {
 
-    if (IsWatcherAlive())
+    if (IsWatcherAlive()) {
+        HFE_WATCHER.WatcherLaunchAttempts := 0
         return
+    }
     if (HFE_WATCHER.WatcherLastLaunchTick
-        && A_TickCount - HFE_WATCHER.WatcherLastLaunchTick < HFE_CFG.WATCHER_RESTART_DELAY_MS)
+        && A_TickCount - HFE_WATCHER.WatcherLastLaunchTick < GetWatcherRestartDelayMs())
         return
     LaunchWatcher()
+}
+
+GetWatcherRestartDelayMs() {
+    shift := Min(HFE_WATCHER.WatcherLaunchAttempts, 5)
+    return Min(HFE_CFG.WATCHER_RESTART_DELAY_MS << shift, HFE_CFG.WATCHER_RESTART_MAX_DELAY_MS)
 }
 
 IsWatcherAlive() {

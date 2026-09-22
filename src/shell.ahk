@@ -18,8 +18,14 @@ PreviewPathWithQuickLook(path) {
     }
 }
 
-RefreshQuickLookStatus(*) {
+RefreshQuickLookStatus(force := false) {
 
+    if (!force
+        && HFE_STATE.QuickLookCheckedAt
+        && A_TickCount - HFE_STATE.QuickLookCheckedAt < HFE_CFG.QUICKLOOK_DETECT_TTL_MS)
+        return HFE_STATE.QuickLookAvailable
+
+    HFE_STATE.QuickLookCheckedAt := A_TickCount
     HFE_STATE.QuickLookExePath := FindQuickLookExePath()
     HFE_STATE.QuickLookAvailable := HFE_STATE.QuickLookExePath ? true : false
     UpdateQuickLookTrayStatus()
@@ -108,14 +114,14 @@ GetMenuShellIconHandle(itemPath, isFolder) {
         return ProfileReturn("icon.menu", profileTick, GetShellIconHandle(itemPath, isFolder), "folder")
 
     ext := GetFileExtensionWithDot(itemPath)
-    if (!IsShortcutIconExt(ext))
+    if (!ShouldUsePathSpecificIcon(ext))
         return ProfileReturn("icon.menu", profileTick, GetShellIconHandle(itemPath, isFolder), ext ? ext : "file")
 
     cacheKey := GetPathShellIconCacheKey(itemPath)
     if (HFE_ICON.IconHandleCache.Has(cacheKey))
-        return ProfileReturn("icon.menu", profileTick, HFE_ICON.IconHandleCache[cacheKey], "shortcut_hit")
+        return ProfileReturn("icon.menu", profileTick, HFE_ICON.IconHandleCache[cacheKey], "path_hit")
 
-    if (ShouldResolveShortcutIconImmediately(itemPath)) {
+    if (IsShortcutIconExt(ext) && ShouldResolveShortcutIconImmediately(itemPath)) {
         RememberShortcutIconPath(itemPath)
         hIcon := GetShellIconHandle(itemPath, false)
         if (hIcon)
@@ -123,7 +129,7 @@ GetMenuShellIconHandle(itemPath, isFolder) {
     }
 
     QueueShortcutIconWarmup(itemPath)
-    return ProfileReturn("icon.menu", profileTick, GetGenericShellIconHandle(ext), "shortcut_generic")
+    return ProfileReturn("icon.menu", profileTick, GetGenericShellIconHandle(ext), "path_generic")
 }
 
 GetShellIconHandle(itemPath, isFolder) {
@@ -341,10 +347,6 @@ GetRegisteredMenuPathFromCallback(itemPos, menuObj) {
             key := MenuPreviewKey("pos", hMenu, zeroBasedPosition)
             if (HFE_MENU.MenuPreviewByKey.Has(key))
                 return HFE_MENU.MenuPreviewByKey[key]
-
-            fallbackKey := MenuPreviewKey("pos", hMenu, itemPos)
-            if (HFE_MENU.MenuPreviewByKey.Has(fallbackKey))
-                return HFE_MENU.MenuPreviewByKey[fallbackKey]
         }
     }
 
@@ -422,6 +424,7 @@ BringOpenedFileToFront(targetPath, exeName, initialPidSet, processId := 0) {
     HFE_OPEN.PendingForegroundExeName := exeName
     HFE_OPEN.PendingForegroundProcessId := processId
     HFE_OPEN.PendingForegroundInitialPidSet := initialPidSet
+    HFE_OPEN.PendingForegroundRetryMs := HFE_CFG.OPEN_FOREGROUND_RETRY_MS
     HFE_OPEN.PendingForegroundUntilTick := A_TickCount + HFE_CFG.OPEN_FOREGROUND_TIMEOUT_MS
     ScheduleOpenedFileForegroundRetry(HFE_CFG.OPEN_FOREGROUND_INITIAL_DELAY_MS)
 }
@@ -450,7 +453,8 @@ TryBringPendingOpenedFileToFront(*) {
     ProfileEnd("open.foreground", profileTick, targetPath)
 
     if (A_TickCount < HFE_OPEN.PendingForegroundUntilTick) {
-        ScheduleOpenedFileForegroundRetry(HFE_CFG.OPEN_FOREGROUND_RETRY_MS)
+        HFE_OPEN.PendingForegroundRetryMs := Min(HFE_OPEN.PendingForegroundRetryMs * 2, HFE_CFG.OPEN_FOREGROUND_RETRY_MAX_MS)
+        ScheduleOpenedFileForegroundRetry(HFE_OPEN.PendingForegroundRetryMs)
     } else {
         ClearPendingOpenedFileForeground()
     }
@@ -464,6 +468,7 @@ ClearPendingOpenedFileForeground() {
     HFE_OPEN.PendingForegroundProcessId := 0
     HFE_OPEN.PendingForegroundInitialPidSet := Map()
     HFE_OPEN.PendingForegroundUntilTick := 0
+    HFE_OPEN.PendingForegroundRetryMs := 0
 }
 
 FindOpenedFileForegroundWindow(targetPath, exeName, initialPidSet, processId := 0) {

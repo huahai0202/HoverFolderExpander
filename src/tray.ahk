@@ -29,8 +29,10 @@ UpdateQuickLookTrayStatus() {
     static lastLabel := ""
 
     newLabel := GetQuickLookTrayLabel()
+    if (lastLabel = "")
+        lastLabel := newLabel = TrayText("quicklookAvailable") ? TrayText("quicklookMissing") : TrayText("quicklookAvailable")
     try {
-        if (lastLabel && lastLabel != newLabel)
+        if (lastLabel != newLabel)
             A_TrayMenu.Rename(lastLabel, newLabel)
         A_TrayMenu.Disable(newLabel)
     }
@@ -220,7 +222,10 @@ GetWatcherDiagnosticText() {
         return DiagnosticMissing()
     if (IsWatcherAlive())
         return "PID " HFE_WATCHER.WatcherPid
-    return (IsChineseSystemLanguage() ? "未运行，PID " : "Not running, PID ") HFE_WATCHER.WatcherPid
+    text := (IsChineseSystemLanguage() ? "未运行，PID " : "Not running, PID ") HFE_WATCHER.WatcherPid
+    if (HFE_WATCHER.WatcherLaunchAttempts > 1)
+        text .= (IsChineseSystemLanguage() ? "，已重试 " : ", retries ") HFE_WATCHER.WatcherLaunchAttempts
+    return text
 }
 
 ToggleExplorerInfoTips(*) {

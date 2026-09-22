@@ -12,17 +12,18 @@ CollectMenuEntries(folderPath) {
     EnsureMenuEntryDiskCacheLoaded()
     cacheKey := GetMenuEntryCacheKey(folderPath)
     baseSignature := GetFileSignature(folderPath)
-    scanned := ReadMenuEntriesWithSignature(folderPath)
-    signature := BuildMenuEntrySignature(baseSignature, scanned.ContentSignature)
-    if (signature && HFE_CACHE.MenuEntryCache.Has(cacheKey)) {
+
+    if (baseSignature && HFE_CACHE.MenuEntryCache.Has(cacheKey)) {
         cached := HFE_CACHE.MenuEntryCache[cacheKey]
-        if (cached.Signature = signature)
+        if (cached.BaseSignature && cached.BaseSignature = baseSignature)
             return ProfileReturn("menu.collect", profileTick, cached.Entries, "hit")
     }
 
+    scanned := ReadMenuEntriesWithSignature(folderPath)
+    signature := BuildMenuEntrySignature(baseSignature, scanned.ContentSignature)
     entries := scanned.Entries
     if (signature && !entries.ReadError)
-        RememberMenuEntries(cacheKey, signature, entries)
+        RememberMenuEntries(cacheKey, signature, entries, baseSignature)
 
     return ProfileReturn("menu.collect", profileTick, entries, entries.ReadError ? "read_error" : "miss")
 }
@@ -61,22 +62,19 @@ ReadMenuEntriesWithSignature(folderPath) {
     readError := false
 
     try {
-        Loop Files folderPath "\*", "D" {
+        Loop Files folderPath "\*", "DF" {
             if (HasHiddenOrSystemAttrib(A_LoopFileAttrib))
                 continue
 
-            folderCount += 1
-            hash := UpdateMenuEntrySignatureHash(hash, "D", A_LoopFileName)
-            folders.Push({ Name: A_LoopFileName, Path: A_LoopFileFullPath })
-        }
-
-        Loop Files folderPath "\*", "F" {
-            if (HasHiddenOrSystemAttrib(A_LoopFileAttrib))
-                continue
-
-            fileCount += 1
-            hash := UpdateMenuEntrySignatureHash(hash, "F", A_LoopFileName)
-            files.Push({ Name: A_LoopFileName, Path: A_LoopFileFullPath })
+            if (InStr(A_LoopFileAttrib, "D")) {
+                folderCount += 1
+                hash := UpdateMenuEntrySignatureHash(hash, "D", A_LoopFileName)
+                folders.Push({ Name: A_LoopFileName, Path: A_LoopFileFullPath })
+            } else {
+                fileCount += 1
+                hash := UpdateMenuEntrySignatureHash(hash, "F", A_LoopFileName)
+                files.Push({ Name: A_LoopFileName, Path: A_LoopFileFullPath })
+            }
         }
     } catch {
         readError := true
@@ -95,12 +93,12 @@ GetMenuEntryCacheKey(folderPath) {
     return cacheKey ? cacheKey : folderPath
 }
 
-RememberMenuEntries(cacheKey, signature, entries) {
-    RememberMenuEntriesInMemory(cacheKey, signature, entries)
+RememberMenuEntries(cacheKey, signature, entries, baseSignature := "") {
+    RememberMenuEntriesInMemory(cacheKey, signature, entries, baseSignature)
     ScheduleMenuEntryDiskCacheFlush()
 }
 
-RememberMenuEntriesInMemory(cacheKey, signature, entries) {
+RememberMenuEntriesInMemory(cacheKey, signature, entries, baseSignature := "") {
 
     if (!cacheKey)
         return
@@ -108,7 +106,7 @@ RememberMenuEntriesInMemory(cacheKey, signature, entries) {
     if (!HFE_CACHE.MenuEntryCache.Has(cacheKey))
         HFE_CACHE.MenuEntryCacheKeys.Push(cacheKey)
 
-    HFE_CACHE.MenuEntryCache[cacheKey] := { Signature: signature, Entries: entries }
+    HFE_CACHE.MenuEntryCache[cacheKey] := { Signature: signature, Entries: entries, BaseSignature: baseSignature }
     TrimMenuEntryCache()
 }
 
@@ -140,6 +138,7 @@ LoadMenuEntryDiskCache() {
 
     currentKey := ""
     currentSignature := ""
+    currentBaseSignature := ""
     currentEntries := false
     Loop Parse text, "`n", "`r" {
         line := A_LoopField
@@ -156,17 +155,19 @@ LoadMenuEntryDiskCache() {
         fields := StrSplit(line, "`t")
         marker := fields.Length >= 1 ? fields[1] : ""
         if (marker = "FOLDER") {
-            RememberLoadedMenuEntryCacheRecord(currentKey, currentSignature, currentEntries)
+            RememberLoadedMenuEntryCacheRecord(currentKey, currentSignature, currentEntries, currentBaseSignature)
             currentKey := fields.Length >= 2 ? DecodeCacheField(fields[2]) : ""
             currentSignature := fields.Length >= 3 ? DecodeCacheField(fields[3]) : ""
+            currentBaseSignature := fields.Length >= 4 ? DecodeCacheField(fields[4]) : ""
             currentEntries := { Folders: [], Files: [], ReadError: false }
             continue
         }
 
         if (marker = "END") {
-            RememberLoadedMenuEntryCacheRecord(currentKey, currentSignature, currentEntries)
+            RememberLoadedMenuEntryCacheRecord(currentKey, currentSignature, currentEntries, currentBaseSignature)
             currentKey := ""
             currentSignature := ""
+            currentBaseSignature := ""
             currentEntries := false
             continue
         }
@@ -181,14 +182,14 @@ LoadMenuEntryDiskCache() {
             currentEntries.Files.Push(entry)
     }
 
-    RememberLoadedMenuEntryCacheRecord(currentKey, currentSignature, currentEntries)
+    RememberLoadedMenuEntryCacheRecord(currentKey, currentSignature, currentEntries, currentBaseSignature)
 }
 
-RememberLoadedMenuEntryCacheRecord(cacheKey, signature, entries) {
+RememberLoadedMenuEntryCacheRecord(cacheKey, signature, entries, baseSignature := "") {
     if (!cacheKey || !signature || !entries || entries.ReadError)
         return
 
-    RememberMenuEntriesInMemory(cacheKey, signature, entries)
+    RememberMenuEntriesInMemory(cacheKey, signature, entries, baseSignature)
 }
 
 ScheduleMenuEntryDiskCacheFlush() {
@@ -217,7 +218,7 @@ FlushMenuEntryDiskCache(*) {
         if (cached.Entries.ReadError)
             continue
 
-        cacheText .= "FOLDER`t" EncodeCacheField(cacheKey) "`t" EncodeCacheField(cached.Signature) "`n"
+        cacheText .= "FOLDER`t" EncodeCacheField(cacheKey) "`t" EncodeCacheField(cached.Signature) "`t" EncodeCacheField(cached.BaseSignature) "`n"
         for entry in cached.Entries.Folders
             cacheText .= "D`t" EncodeCacheField(entry.Name) "`t" EncodeCacheField(entry.Path) "`n"
         for entry in cached.Entries.Files
