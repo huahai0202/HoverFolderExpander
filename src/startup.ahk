@@ -78,17 +78,19 @@ FlushPerformanceProfile(*) {
 StartMain() {
 
     EnsureSingleMainInstance()
+    InitChannel(GetOwnPid())
     ClearWatcherState()
     OnMessage(0x0117, HandleInitMenuPopup)
     OnMessage(0x011F, HandleMenuSelect)
     OnMessage(0x0120, HandleMenuChar)
     OnExit CleanupMain
+    LoadPreferences()
     SetupTray()
     SetupPointerActionHooks()
     EnsureWatcherAlive()
     SetTimer EnsureWatcherAlive, HFE_CFG.WATCHER_HEALTH_CHECK_MS
     SetTimer WarmStartupCaches, -HFE_CFG.STARTUP_WARMUP_DELAY_MS
-    SetTimer WatchMouse, HFE_CFG.POLL_MS
+    SetTimer WatchMouse, -HFE_CFG.POLL_MS
 }
 
 StartWatcherMode() {
@@ -100,16 +102,19 @@ StartWatcherMode() {
     if (!HFE_WATCHER.WatcherMainProcessHandle)
         ExitApp
     OnExit CleanupWatcher
-    SetupWatcherPointerActionHooks()
-    SetTimer WatchNativeMenuTarget, HFE_CFG.POLL_MS
+    if (A_Args.Length >= 4 && A_Args[4] = "ipc" && !InitChannel(HFE_WATCHER.WatcherMainPid))
+        ExitApp
+    SetTimer WatchNativeMenuTarget, -1
 }
 
 WarmStartupCaches(*) {
     try RefreshQuickLookStatus()
     try WarmDesktopListViewCache()
     try EnsureMenuEntryDiskCacheLoaded()
-    try QueueCachedShortcutIconWarmups()
-    try WarmNextShellIconCacheEntry(true)
+    if HFE_CFG.SHOW_ICONS {
+        try QueueCachedShortcutIconWarmups()
+        try WarmNextShellIconCacheEntry(true)
+    }
     try WarmNextDesktopMenuCacheEntry(true)
 }
 
@@ -183,7 +188,8 @@ WarmNextDesktopMenuCacheEntry(reset := false) {
 
     try {
         entries := CollectMenuEntries(folderPath)
-        WarmMenuEntryIcons(entries)
+        if HFE_CFG.SHOW_ICONS
+            WarmMenuEntryIcons(entries)
     } catch {
     }
 
@@ -230,7 +236,7 @@ GetDesktopMenuWarmupPaths() {
 
 AddUniqueMenuWarmupPath(paths, seen, folderPath) {
     key := NormalizePathForCompare(folderPath)
-    if (!key || seen.Has(key))
+    if (!key || seen.Has(key) || HFE_STATE.Excluded.Has(key))
         return
 
     seen[key] := true
@@ -242,13 +248,14 @@ WarmMenuEntryIcons(entries) {
     if (!entries || entries.ReadError)
         return
 
+    limit := Min(HFE_CFG.STARTUP_MENU_ICON_WARMUP_LIMIT, HFE_CFG.MAX_ITEMS_PER_MENU)
     warmed := 0
     for entry in entries.Folders {
         if (HFE_MENU.MenuShowing)
             return
         try GetShellIconHandle(entry.Path, true)
         warmed += 1
-        if (warmed >= HFE_CFG.STARTUP_MENU_ICON_WARMUP_LIMIT)
+        if (warmed >= limit)
             return
     }
 
@@ -261,62 +268,47 @@ WarmMenuEntryIcons(entries) {
         else
             try GetShellIconHandle(entry.Path, false)
         warmed += 1
-        if (warmed >= HFE_CFG.STARTUP_MENU_ICON_WARMUP_LIMIT)
+        if (warmed >= limit)
             return
     }
 }
 
 EnsureSingleMainInstance() {
-
-    currentPid := GetOwnPid()
-    if (AcquireMainMutex()) {
-        ClosePreviousPidFileMainInstance(currentPid)
-        WriteMainPid(currentPid)
-        return
-    }
-
-    oldPid := 0
-    try oldPid := Integer(Trim(FileRead(HFE_CFG.PID_FILE)))
-    if (oldPid && oldPid != currentPid && ProcessExist(oldPid)) {
-        try ProcessClose oldPid
-        Sleep HFE_CFG.SINGLE_INSTANCE_CLOSE_WAIT_MS
-    }
-
-    Loop HFE_CFG.SINGLE_INSTANCE_RETRY_COUNT {
-        if (AcquireMainMutex()) {
-            WriteMainPid(currentPid)
-            return
+    if (!AcquireMainMutex()) {
+        RequestPreviousExit()
+        Loop HFE_CFG.SINGLE_INSTANCE_RETRY_COUNT {
+            Sleep HFE_CFG.SINGLE_INSTANCE_RETRY_MS
+            if AcquireMainMutex()
+                break
         }
-        Sleep HFE_CFG.SINGLE_INSTANCE_RETRY_MS
+        if !HFE_STATE.MainMutexHandle
+            ExitApp
     }
-
-    ExitApp
+    WriteMainPid(GetOwnPid())
 }
 
-ClosePreviousPidFileMainInstance(currentPid) {
-
-    oldPid := 0
-    try oldPid := Integer(Trim(FileRead(HFE_CFG.PID_FILE)))
-    if (!oldPid || oldPid = currentPid || !ProcessExist(oldPid))
-        return
-
+RequestPreviousExit() {
     try {
-        procName := ProcessGetName(oldPid)
-        if (!IsAutoHotkeyProcessName(procName))
+        pid := Integer(Trim(FileRead(HFE_CFG.PID_FILE)))
+        if (pid <= 0 || pid = GetOwnPid() || ProcessGetPath(pid) != A_AhkPath)
             return
-    } catch {
-        return
+        oldHidden := A_DetectHiddenWindows
+        DetectHiddenWindows true
+        try {
+            hwnd := WinExist("ahk_class AutoHotkey ahk_pid " pid)
+            if (!hwnd || !InStr(WinGetTitle(hwnd), A_ScriptFullPath " - AutoHotkey") || InStr(WinGetTitle(hwnd), A_ScriptFullPath) != 1)
+                return
+            wmi := ComObjGet("winmgmts:")
+            for proc in wmi.ExecQuery("SELECT CommandLine FROM Win32_Process WHERE ProcessId=" pid) {
+                if InStr(proc.CommandLine, HFE_CFG.WATCHER_ARG)
+                    return
+                if (WinGetPID(hwnd) = pid && InStr(proc.CommandLine, A_ScriptName))
+                    PostMessage HFE_WIN.WM_CLOSE, 0, 0,, hwnd
+            }
+        } finally {
+            DetectHiddenWindows oldHidden
+        }
     }
-
-    try ProcessClose oldPid
-    Sleep HFE_CFG.SINGLE_INSTANCE_CLOSE_WAIT_MS
-}
-
-IsAutoHotkeyProcessName(procName) {
-    lowered := StrLower(procName)
-    return lowered = "autohotkey.exe"
-        || lowered = "autohotkey64.exe"
-        || lowered = "autohotkey32.exe"
 }
 
 AcquireMainMutex() {
@@ -342,7 +334,7 @@ WriteMainPid(currentPid) {
 
 LaunchWatcher() {
 
-    command := '"' A_AhkPath '" "' A_ScriptFullPath '" ' HFE_CFG.WATCHER_ARG ' ' GetOwnPid() ' "' HFE_CFG.STATE_FILE '"'
+    command := '"' A_AhkPath '" "' A_ScriptFullPath '" ' HFE_CFG.WATCHER_ARG ' ' GetOwnPid() ' "' HFE_CFG.STATE_FILE '"' (HFE_WATCHER.View ? ' ipc' : '')
     CloseWatcherProcessHandle()
     HFE_WATCHER.WatcherPid := 0
     HFE_WATCHER.WatcherLastLaunchTick := A_TickCount
@@ -408,6 +400,8 @@ CleanupMain(*) {
     FlushMenuEntryDiskCache()
     FlushShortcutIconPathDiskCache()
     ClearWatcherState()
+    CloseChannel()
+    CloseDirectoryWatches()
     CleanupMenuMouseHook()
     CleanupDesktopListViewRemoteBuffer()
     DestroyIconHandleCache()
@@ -422,6 +416,7 @@ CleanupMain(*) {
 }
 
 CleanupWatcher(*) {
+    CloseChannel()
     if (HFE_WATCHER.WatcherMainProcessHandle) {
         try DllCall("Kernel32\CloseHandle", "Ptr", HFE_WATCHER.WatcherMainProcessHandle, "Int")
         HFE_WATCHER.WatcherMainProcessHandle := 0
@@ -431,12 +426,29 @@ CleanupWatcher(*) {
 }
 
 WatchNativeMenuTarget() {
+    static listening := false
+    state := ReadWatcherState()
+    if (listening != !!state) {
+        listening := !!state
+        try Hotkey "~LButton", WatcherRecordPointerAction, listening ? "On" : "Off"
+    }
+    if (!state && HFE_WATCHER.View) {
+        WaitForMenu()
+        return
+    }
+    SetTimer WatchNativeMenuTarget, state ? -HFE_CFG.MENU_POLL_MS : -HFE_CFG.POLL_MS
+    previous := UseMonitorDpi()
+    try CheckMenuDeparture(state)
+    finally RestoreDpi(previous)
+}
+
+CheckMenuDeparture(state) {
 
     if (!IsTrackedProcessAlive(HFE_WATCHER.WatcherMainProcessHandle))
         ExitApp
 
-    state := ReadWatcherState()
     if (!state) {
+        HFE_WATCHER.OutsideSince := 0
         HFE_WATCHER.WatcherLastClosePath := ""
         HFE_WATCHER.WatcherLastCloseTick := 0
         HFE_WATCHER.WatcherNextHitTestTick := 0
@@ -445,6 +457,7 @@ WatchNativeMenuTarget() {
     rootPath := state.Path
 
     if (MouseOverNativeMenu()) {
+        HFE_WATCHER.OutsideSince := 0
         HFE_WATCHER.WatcherLastClosePath := ""
         HFE_WATCHER.WatcherLastCloseTick := 0
         HFE_WATCHER.WatcherNextHitTestTick := 0
@@ -452,17 +465,24 @@ WatchNativeMenuTarget() {
     }
 
     if (state.Rect && MouseInsideRect(state.Rect, 8)) {
+        HFE_WATCHER.OutsideSince := 0
         HFE_WATCHER.WatcherLastClosePath := ""
         HFE_WATCHER.WatcherLastCloseTick := 0
         HFE_WATCHER.WatcherNextHitTestTick := 0
         return
     }
 
+    if !HFE_WATCHER.OutsideSince
+        HFE_WATCHER.OutsideSince := A_TickCount
+    if (A_TickCount - HFE_WATCHER.OutsideSince < HFE_CFG.EXIT_GRACE_MS)
+        return
+
     if (HFE_WATCHER.WatcherNextHitTestTick && A_TickCount < HFE_WATCHER.WatcherNextHitTestTick)
         return
 
     candidate := GetDesktopFolderUnderMouse()
     if (candidate && candidate.Path = rootPath) {
+        HFE_WATCHER.OutsideSince := 0
         HFE_WATCHER.WatcherLastClosePath := ""
         HFE_WATCHER.WatcherLastCloseTick := 0
         HFE_WATCHER.WatcherNextHitTestTick := 0
@@ -543,23 +563,19 @@ MakeFallbackIconRect(mouseX, mouseY) {
 }
 
 MakeRootMenuPointAwayFromIcon(iconRect, fallbackX, fallbackY) {
-    gap := 10
+    area := HFE_MENU.Layout ? HFE_MENU.Layout : MenuMetrics()
+    gap := Round(10 * area.Scale)
     menuX := iconRect.Right + gap
-    menuY := iconRect.Top
-
-    if (menuX >= A_ScreenWidth - 40)
-        menuX := iconRect.Left - 360 - gap
-    if (menuX < 0)
-        menuX := fallbackX
-    if (menuY < 0)
-        menuY := fallbackY
-    else if (menuY > A_ScreenHeight - 80)
-        menuY := A_ScreenHeight - 80
-
-    return { X: menuX, Y: menuY }
+    if (menuX >= area.Right - 40 * area.Scale)
+        menuX := Max(area.Left, iconRect.Left - Round(310 * area.Scale) - gap)
+    return {X:menuX, Y:Max(area.Top, Min(iconRect.Top, area.Bottom - Round(80*area.Scale)))}
 }
 
 WriteWatcherState(folderPath, rect := false) {
+    if HFE_WATCHER.View {
+        PublishMenu(folderPath, rect)
+        return
+    }
 
     rectLine := ""
     if (rect)
@@ -579,6 +595,8 @@ WriteWatcherState(folderPath, rect := false) {
 }
 
 ReadWatcherState() {
+    if HFE_WATCHER.View
+        return ReadPublishedMenu()
     static cachedSignature := ""
     static cachedState := false
 
@@ -644,6 +662,10 @@ GetFileSignature(path) {
 }
 
 ClearWatcherState() {
+    if HFE_WATCHER.View {
+        DllCall("ResetEvent", "Ptr", HFE_WATCHER.Event)
+        return
+    }
 
     try FileDelete HFE_CFG.STATE_FILE
 }

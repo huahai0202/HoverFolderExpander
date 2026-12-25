@@ -3,13 +3,13 @@ TrayText(key) {
 
     switch key {
         case "enabled":
-            return chinese ? "启用" : "Enabled"
+            return chinese ? "启用悬停展开" : "Enable hover"
         case "startup":
             return chinese ? "开机自启" : "Start with Windows"
         case "infotips":
             return chinese ? "资源管理器提示" : "Explorer InfoTips"
         case "quicklookAvailable":
-            return chinese ? "QuickLook：可用" : "QuickLook: Available"
+            return chinese ? "QuickLook 空格预览" : "QuickLook preview"
         case "quicklookMissing":
             return chinese ? "QuickLook：不可用" : "QuickLook: Missing"
         case "openCache":

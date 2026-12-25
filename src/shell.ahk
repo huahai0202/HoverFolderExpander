@@ -102,7 +102,7 @@ SetMenuItemShellIcon(folderMenu, itemName, itemPath, isFolder) {
         return
 
     try {
-        folderMenu.SetIcon(itemName, "HICON:*" hIcon, , HFE_CFG.MENU_ICON_SIZE)
+        folderMenu.SetIcon(itemName, "HICON:*" hIcon, , Round(HFE_CFG.MENU_ICON_SIZE * (HFE_MENU.Layout ? HFE_MENU.Layout.Scale : 1)))
     } catch {
     }
 }
@@ -128,7 +128,7 @@ GetMenuShellIconHandle(itemPath, isFolder) {
             return ProfileReturn("icon.menu", profileTick, hIcon, "shortcut_direct")
     }
 
-    QueueShortcutIconWarmup(itemPath)
+    QueueShortcutIconWarmup(itemPath, true, true)
     return ProfileReturn("icon.menu", profileTick, GetGenericShellIconHandle(ext), "path_generic")
 }
 
@@ -208,6 +208,8 @@ ShouldResolveShortcutIconImmediately(itemPath) {
         return directIconByPath[cacheKey]
 
     targetPath := GetShortcutTarget(itemPath)
+    if (directIconByPath.Count >= HFE_CFG.ICON_PATH_CACHE_LIMIT)
+        directIconByPath.Clear()
     directIconByPath[cacheKey] := !targetPath
     return directIconByPath[cacheKey]
 }
@@ -216,12 +218,21 @@ GetPathShellIconCacheKey(itemPath) {
     return "path:" StrLower(itemPath)
 }
 
-QueueShortcutIconWarmup(itemPath, rememberPath := true) {
+QueueShortcutIconWarmup(itemPath, rememberPath := true, priority := false) {
 
     cacheKey := GetPathShellIconCacheKey(itemPath)
     if (rememberPath)
         RememberShortcutIconPath(itemPath)
 
+    if (priority && HFE_ICON.PendingShortcutIconWarmupKeys.Has(cacheKey)) {
+        for i, item in HFE_ICON.PendingShortcutIconWarmup {
+            if (item.Key = cacheKey) {
+                HFE_ICON.PendingShortcutIconWarmup.InsertAt(1, HFE_ICON.PendingShortcutIconWarmup.RemoveAt(i))
+                break
+            }
+        }
+        return
+    }
     if (!cacheKey || HFE_ICON.IconHandleCache.Has(cacheKey) || HFE_ICON.PendingShortcutIconWarmupKeys.Has(cacheKey))
         return
 
@@ -231,7 +242,10 @@ QueueShortcutIconWarmup(itemPath, rememberPath := true) {
             HFE_ICON.PendingShortcutIconWarmupKeys.Delete(dropped.Key)
     }
 
-    HFE_ICON.PendingShortcutIconWarmup.Push({ Key: cacheKey, Path: itemPath })
+    if priority
+        HFE_ICON.PendingShortcutIconWarmup.InsertAt(1, { Key: cacheKey, Path: itemPath })
+    else
+        HFE_ICON.PendingShortcutIconWarmup.Push({ Key: cacheKey, Path: itemPath })
     HFE_ICON.PendingShortcutIconWarmupKeys[cacheKey] := true
 
     if (!HFE_ICON.ShortcutIconWarmupScheduled) {
@@ -257,6 +271,7 @@ WarmNextShortcutIconCacheEntry(*) {
         HFE_ICON.PendingShortcutIconWarmupKeys.Delete(item.Key)
 
     try GetShellIconHandle(item.Path, false)
+    TrimPathIconCache()
 
     if (HFE_ICON.PendingShortcutIconWarmup.Length) {
         SetTimer WarmNextShortcutIconCacheEntry, -HFE_CFG.MENU_SHORTCUT_ICON_WARMUP_STEP_MS
@@ -379,8 +394,11 @@ OpenPath(path) {
 
         PrepareShellForegroundOpen()
         openResult := ShellExecuteOpen(path)
-        if (openResult.Opened)
+        if (openResult.Opened) {
             BringOpenedFileToFront(path, foregroundExeName, foregroundInitialPidSet, openResult.ProcessId)
+            if (HFE_CFG.HISTORY && DirExist(path))
+                RememberRecent(path)
+        }
     }
 }
 
@@ -395,7 +413,7 @@ ShellExecuteOpen(target) {
     verb := "open"
     shellExecuteInfo := Buffer(A_PtrSize = 8 ? 112 : 60, 0)
     NumPut("UInt", shellExecuteInfo.Size, shellExecuteInfo, 0)
-    NumPut("UInt", HFE_WIN.SEE_MASK_NOZONECHECKS | HFE_WIN.SEE_MASK_NOCLOSEPROCESS, shellExecuteInfo, 4)
+    NumPut("UInt", HFE_WIN.SEE_MASK_NOCLOSEPROCESS, shellExecuteInfo, 4)
     NumPut("Ptr", StrPtr(verb), shellExecuteInfo, A_PtrSize = 8 ? 16 : 12)
     NumPut("Ptr", StrPtr(target), shellExecuteInfo, A_PtrSize = 8 ? 24 : 16)
     NumPut("Int", HFE_WIN.SW_SHOWNORMAL, shellExecuteInfo, A_PtrSize = 8 ? 48 : 28)

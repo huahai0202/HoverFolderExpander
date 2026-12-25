@@ -5,54 +5,108 @@ SetupTray() {
     A_TrayMenu.Delete()
     A_TrayMenu.Add(enabledLabel, ToggleEnabled)
     UpdateEnabledTrayCheck()
+    A_TrayMenu.Add(T("暂停 10 分钟", "Pause for 10 minutes"), TogglePause)
+    A_TrayMenu.Add()
+    HFE_STATE.RecentMenu := Menu()
+    RefreshRecent()
+    A_TrayMenu.Add(T("最近访问", "Recent folders"), HFE_STATE.RecentMenu)
+    A_TrayMenu.Add(T("偏好设置…", "Preferences…"), ShowPreferences)
     A_TrayMenu.Add(TrayText("startup"), ToggleStartWithWindows)
     UpdateStartWithWindowsTrayCheck()
-    A_TrayMenu.Add(TrayText("infotips"), ToggleExplorerInfoTips)
+    A_TrayMenu.Add(GetQuickLookTrayLabel(), ToggleQuickLook)
+    UpdateQuickLookTrayStatus()
+    A_TrayMenu.Add()
+    advanced := Menu()
+    HFE_STATE.Advanced := advanced
+    advanced.Add(TrayText("infotips"), ToggleExplorerInfoTips)
     UpdateExplorerInfoTipsTrayCheck()
-    A_TrayMenu.Add(GetQuickLookTrayLabel(), NoOpCallback)
-    A_TrayMenu.Disable(GetQuickLookTrayLabel())
-    A_TrayMenu.Add(TrayText("openCache"), OpenMenuEntryCacheFile)
-    A_TrayMenu.Add(TrayText("openIconPathCache"), OpenShortcutIconPathCacheFile)
+    advanced.Add(TrayText("openCache"), OpenMenuEntryCacheFile)
+    advanced.Add(TrayText("openIconPathCache"), OpenShortcutIconPathCacheFile)
+    A_TrayMenu.Add(T("高级选项", "Advanced"), advanced)
     A_TrayMenu.Add(TrayText("diagnostics"), ShowDiagnostics)
     A_TrayMenu.Add()
     A_TrayMenu.Add(TrayText("reload"), (*) => Reload())
     A_TrayMenu.Add(TrayText("exit"), (*) => ExitApp())
     A_TrayMenu.Default := enabledLabel
-    A_IconTip := "Hover Folder Expander"
+    RefreshStatus()
 }
 
 GetQuickLookTrayLabel() {
     return HFE_STATE.QuickLookAvailable ? TrayText("quicklookAvailable") : TrayText("quicklookMissing")
 }
 
+ToggleQuickLook(*) {
+    HFE_STATE.QuickLookEnabled := !HFE_STATE.QuickLookEnabled
+    UpdateQuickLookTrayStatus()
+    SaveTrayPreferences()
+}
+
 UpdateQuickLookTrayStatus() {
     static lastLabel := ""
-
-    newLabel := GetQuickLookTrayLabel()
-    if (lastLabel = "")
-        lastLabel := newLabel = TrayText("quicklookAvailable") ? TrayText("quicklookMissing") : TrayText("quicklookAvailable")
-    try {
-        if (lastLabel != newLabel)
-            A_TrayMenu.Rename(lastLabel, newLabel)
-        A_TrayMenu.Disable(newLabel)
-    }
-    lastLabel := newLabel
+    label := GetQuickLookTrayLabel()
+    if (lastLabel && lastLabel != label)
+        try A_TrayMenu.Rename(lastLabel, label)
+    lastLabel := label
+    if HFE_STATE.QuickLookAvailable
+        A_TrayMenu.Enable(label)
+    else
+        A_TrayMenu.Disable(label)
+    if (HFE_STATE.QuickLookEnabled && HFE_STATE.QuickLookAvailable)
+        A_TrayMenu.Check(label)
+    else
+        A_TrayMenu.Uncheck(label)
 }
 
 ToggleEnabled(*) {
 
+    if HFE_STATE.Paused {
+        ResumeHover()
+        return
+    }
     HFE_STATE.Enabled := !HFE_STATE.Enabled
-    HFE_STATE.LastCandidateKey := ""
-    HFE_STATE.HoverStartedAt := 0
-    HFE_STATE.LastShownKey := ""
+    ResetHoverState()
     ClearWatcherState()
+    RefreshStatus()
+    SaveTrayPreferences()
+}
 
+TogglePause(*) {
+    if HFE_STATE.Paused {
+        ResumeHover()
+        return
+    }
+    HFE_STATE.Paused := true
+    ResetHoverState()
+    SetTimer ResumeHover, -HFE_CFG.PAUSE_MS
+    RefreshStatus()
+}
+
+ResumeHover(*) {
+    SetTimer ResumeHover, 0
+    HFE_STATE.Paused := false
+    RefreshStatus()
+}
+
+RefreshStatus() {
     UpdateEnabledTrayCheck()
+    pauseLabel := T("暂停 10 分钟", "Pause for 10 minutes")
+    if HFE_STATE.Enabled
+        A_TrayMenu.Enable(pauseLabel)
+    else
+        A_TrayMenu.Disable(pauseLabel)
+    if HFE_STATE.Paused
+        A_TrayMenu.Check(pauseLabel)
+    else
+        A_TrayMenu.Uncheck(pauseLabel)
+    active := HFE_STATE.Enabled && !HFE_STATE.Paused
+    status := active ? T("已启用", "Enabled") : (HFE_STATE.Paused ? T("已暂停", "Paused") : T("已禁用", "Disabled"))
+    try TraySetIcon A_ScriptDir "\assets\" (active ? "folder.ico" : "paused.ico"), 1, true
+    A_IconTip := "Hover Folder Expander · " status " · " HFE_CFG.HOVER_MS " ms"
 }
 
 UpdateEnabledTrayCheck() {
 
-    if (HFE_STATE.Enabled)
+    if (HFE_STATE.Enabled && !HFE_STATE.Paused)
         A_TrayMenu.Check(TrayText("enabled"))
     else
         A_TrayMenu.Uncheck(TrayText("enabled"))
@@ -190,12 +244,16 @@ BuildDiagnosticsText() {
     text := "Hover Folder Expander`n"
     text .= "---------------------`n"
     text .= DiagnosticLine(chinese ? "启用" : "Enabled", DiagnosticBool(HFE_STATE.Enabled))
+    text .= DiagnosticLine(T("临时暂停", "Paused"), DiagnosticBool(HFE_STATE.Paused))
+    text .= DiagnosticLine(T("悬停时间", "Hover delay"), HFE_CFG.HOVER_MS " ms")
+    text .= DiagnosticLine(T("排除目录数", "Excluded folders"), HFE_STATE.Excluded.Count)
+    text .= DiagnosticLine(T("偏好设置", "Preferences"), HFE_CFG.PREF_FILE)
     text .= DiagnosticLine(chinese ? "开机自启" : "Start with Windows", DiagnosticBool(StartWithWindowsEnabled()))
     text .= DiagnosticLine(chinese ? "启动快捷方式" : "Startup shortcut", GetStartupShortcutPath())
     text .= DiagnosticLine(chinese ? "QuickLook" : "QuickLook", DiagnosticBool(HFE_STATE.QuickLookAvailable))
     text .= DiagnosticLine(chinese ? "QuickLook 路径" : "QuickLook path", HFE_STATE.QuickLookExePath ? HFE_STATE.QuickLookExePath : DiagnosticMissing())
     text .= DiagnosticLine(chinese ? "Watcher" : "Watcher", GetWatcherDiagnosticText())
-    text .= DiagnosticLine(chinese ? "状态文件" : "State file", HFE_CFG.STATE_FILE)
+    text .= DiagnosticLine(T("菜单通信", "Menu IPC"), HFE_WATCHER.View ? T("共享内存", "Shared memory") : HFE_CFG.STATE_FILE)
     text .= DiagnosticLine(chinese ? "菜单缓存" : "Menu cache", GetMenuEntryDiskCachePath())
     text .= DiagnosticLine(chinese ? "图标路径缓存" : "Icon path cache", GetShortcutIconPathDiskCachePath())
     text .= DiagnosticLine(chinese ? "菜单缓存条目" : "Menu cache entries", HFE_CACHE.MenuEntryCacheKeys.Length)
@@ -232,7 +290,9 @@ ToggleExplorerInfoTips(*) {
     enabled := !ExplorerInfoTipsEnabled()
     SetExplorerInfoTips(enabled)
     UpdateExplorerInfoTipsTrayCheck()
-    RestartExplorer()
+    try DllCall("User32\SendMessageTimeoutW", "Ptr", HFE_WIN.HWND_BROADCAST, "UInt", HFE_WIN.WM_SETTINGCHANGE,
+        "Ptr", 0, "Str", "ShellState", "UInt", HFE_WIN.SMTO_ABORTIFHUNG, "UInt", 100, "Ptr", 0)
+    TrayTip T("若设置未立即生效，请稍后手动重启资源管理器。", "If needed, restart Explorer later to apply this setting."), "Hover Folder Expander"
 }
 
 ExplorerInfoTipsEnabled() {
@@ -248,13 +308,7 @@ SetExplorerInfoTips(enabled) {
 
 UpdateExplorerInfoTipsTrayCheck() {
     if (ExplorerInfoTipsEnabled())
-        A_TrayMenu.Check(TrayText("infotips"))
+        HFE_STATE.Advanced.Check(TrayText("infotips"))
     else
-        A_TrayMenu.Uncheck(TrayText("infotips"))
-}
-
-RestartExplorer() {
-    try ProcessClose "explorer.exe"
-    Sleep HFE_CFG.EXPLORER_RESTART_DELAY_MS
-    try Run "explorer.exe"
+        HFE_STATE.Advanced.Uncheck(TrayText("infotips"))
 }

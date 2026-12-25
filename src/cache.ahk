@@ -13,12 +13,15 @@ CollectMenuEntries(folderPath) {
     cacheKey := GetMenuEntryCacheKey(folderPath)
     baseSignature := GetFileSignature(folderPath)
 
-    if (baseSignature && HFE_CACHE.MenuEntryCache.Has(cacheKey)) {
+    changed := FolderChanged(cacheKey, folderPath)
+    if (!changed && baseSignature && HFE_CACHE.MenuEntryCache.Has(cacheKey)) {
         cached := HFE_CACHE.MenuEntryCache[cacheKey]
         if (cached.BaseSignature && cached.BaseSignature = baseSignature)
             return ProfileReturn("menu.collect", profileTick, cached.Entries, "hit")
     }
 
+    if (changed && HFE_CACHE.MenuEntryCache.Has(cacheKey))
+        HFE_CACHE.MenuEntryCache[cacheKey].BaseSignature := ""
     scanned := ReadMenuEntriesWithSignature(folderPath)
     signature := BuildMenuEntrySignature(baseSignature, scanned.ContentSignature)
     entries := scanned.Entries

@@ -1,39 +1,49 @@
 WatchMouse() {
-
-    if (!HFE_STATE.Enabled)
-        return
-
-    if (ShouldBlockHoverForPointerAction()) {
-        HFE_STATE.LastCandidateKey := ""
-        HFE_STATE.HoverStartedAt := 0
-        return
+    previous := UseMonitorDpi()
+    interval := HFE_CFG.IDLE_MS
+    try {
+        if (!HFE_STATE.Enabled || HFE_STATE.Paused || HFE_MENU.MenuShowing || HFE_STATE.Settings
+            || (HFE_CFG.SHIFT_PAUSE && GetKeyState("Shift", "P")) || ShouldBlockHoverForPointerAction() || ShouldBlockHoverForContextMenu()) {
+            ResetHoverState()
+            return
+        }
+        if (HFE_CFG.FULLSCREEN && FullScreenActive()) {
+            ResetHoverState()
+            interval := 1000
+            return
+        }
+        candidate := GetDesktopFolderUnderMouse()
+        if HFE_STATE.DesktopContext
+            interval := HFE_CFG.POLL_MS
+        if (!candidate || HFE_STATE.Excluded.Has(NormalizePathForCompare(candidate.Path))) {
+            ResetHoverState()
+            return
+        }
+        if (candidate.Path = HFE_STATE.LastShownKey)
+            return
+        interval := HFE_CFG.TRACK_MS
+        MouseGetPos &x, &y
+        if HoverReady(candidate.Path, x, y, A_TickCount) {
+            ShowFolderMenu(candidate.Path, candidate.Rect)
+            HFE_STATE.LastShownKey := candidate.Path
+        }
+    } finally {
+        RestoreDpi(previous)
+        SetTimer WatchMouse, -interval
     }
+}
 
-    if (ShouldBlockHoverForContextMenu()) {
-        ResetHoverState()
-        return
+HoverReady(path, x, y, tick) {
+    if (path != HFE_STATE.LastCandidateKey || (HFE_CFG.SMART && (Abs(x - HFE_STATE.AnchorX) > HFE_CFG.STILL_PX
+        || Abs(y - HFE_STATE.AnchorY) > HFE_CFG.STILL_PX))) {
+        HFE_STATE.LastCandidateKey := path
+        HFE_STATE.AnchorX := x
+        HFE_STATE.AnchorY := y
+        HFE_STATE.HoverStartedAt := tick
+        return false
     }
-
-    candidate := GetDesktopFolderUnderMouse()
-    if (!candidate) {
-        ResetHoverState()
-        return
-    }
-
-    key := candidate.Path
-    if (key != HFE_STATE.LastCandidateKey) {
-        HFE_STATE.LastCandidateKey := key
-        HFE_STATE.HoverStartedAt := A_TickCount
-        return
-    }
-
-    if (key = HFE_STATE.LastShownKey)
-        return
-
-    if (A_TickCount - HFE_STATE.HoverStartedAt >= HFE_CFG.HOVER_MS) {
-        ShowFolderMenu(candidate.Path, candidate.Rect)
-        HFE_STATE.LastShownKey := key
-    }
+    rule := HFE_STATE.Rules.Get(NormalizePathForCompare(path), false)
+    return tick - HFE_STATE.HoverStartedAt >= (rule ? rule.Delay : HFE_CFG.HOVER_MS)
 }
 
 GetDesktopFolderUnderMouse() {
@@ -71,7 +81,8 @@ GetDesktopFolderUnderMouse() {
     lastControlHwnd := controlHwnd
     lastTick := A_TickCount
 
-    if (!IsDesktopMouseContext(listHwnd, windowHwnd, controlHwnd)) {
+    HFE_STATE.DesktopContext := IsDesktopMouseContext(listHwnd, windowHwnd, controlHwnd)
+    if (!HFE_STATE.DesktopContext) {
         lastResult := false
         return ProfileReturn("desktop.hit", profileTick, false, "context")
     }

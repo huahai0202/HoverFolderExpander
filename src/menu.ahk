@@ -2,20 +2,19 @@ SetupPointerActionHooks() {
     try Hotkey "~LButton", RecordPointerAction, "On"
 }
 
-SetupWatcherPointerActionHooks() {
-    try Hotkey "~LButton", WatcherRecordPointerAction, "On"
-}
 
 WatcherRecordPointerAction(*) {
-    state := ReadWatcherState()
-    if (state && state.Rect && MouseInsideRect(state.Rect, 8)) {
-        DismissWatchedMenu(state)
-    }
+    previous := UseMonitorDpi()
+    try {
+        state := ReadWatcherState()
+        if (state && state.Rect && MouseInsideRect(state.Rect, 8))
+            DismissWatchedMenu(state)
+    } finally RestoreDpi(previous)
 }
 
 PreviewCurrentMenuItemWithQuickLook(*) {
 
-    if (!HFE_MENU.CurrentPreviewPath)
+    if (!HFE_STATE.QuickLookEnabled || !HFE_MENU.CurrentPreviewPath)
         return false
 
     PreviewPathWithQuickLook(HFE_MENU.CurrentPreviewPath)
@@ -24,11 +23,18 @@ PreviewCurrentMenuItemWithQuickLook(*) {
 
 RecordPointerAction(*) {
 
+    if (!HFE_STATE.Enabled || HFE_STATE.Paused)
+        return
+    if !HFE_MENU.MenuShowing
+        SetTimer WatchMouse, -HFE_CFG.TRACK_MS
     if (HFE_MENU.MenuShowing && QueueOpenFolderFromCurrentMenuClick())
         return
 
-    if (GetDesktopFolderUnderMouse())
-        HFE_STATE.LastPointerActionTick := A_TickCount
+    previous := UseMonitorDpi()
+    try {
+        if GetDesktopFolderUnderMouse()
+            HFE_STATE.LastPointerActionTick := A_TickCount
+    } finally RestoreDpi(previous)
 }
 
 SetupMenuMouseHook() {
@@ -77,6 +83,8 @@ MenuMouseHookProc(nCode, wParam, lParam) {
 
     if (nCode = MSGF_MENU && lParam) {
         message := NumGet(lParam, A_PtrSize, "UInt")
+        if (HFE_MENU.MenuShowing && HandleBrowseInput(message, lParam))
+            return 1
 
         if (message = WM_LBUTTONUP && A_TickCount <= HFE_MENU.MenuMouseSuppressClickUntil) {
             HFE_MENU.MenuMouseSuppressClickUntil := 0
@@ -226,20 +234,29 @@ ResetHoverState() {
 }
 
 ResetMenuSelectionState() {
+    HideMenuTip()
 
     HFE_MENU.CurrentPreviewPath := ""
     HFE_MENU.CurrentMenuHandle := 0
     HFE_MENU.CurrentMenuPosition := -1
 }
 
-ShowFolderMenu(folderPath, iconRect := false) {
+ShowFolderMenu(folderPath, iconRect := false, page := 1, depth := 1, origin := false) {
 
     if (HFE_MENU.MenuShowing || !folderPath || !DirExist(folderPath))
         return
 
+    previous := UseMonitorDpi()
+    try DisplayFolderMenu(folderPath, iconRect, page, depth, origin)
+    finally RestoreDpi(previous)
+}
+
+DisplayFolderMenu(folderPath, iconRect, page, depth, origin) {
     profileTick := ProfileStart()
     visibleTick := 0
+    HFE_MENU.Layout := MenuMetrics()
     HFE_MENU.MenuShowing := true
+    HFE_MENU.Aim := 0
     ResetMenuSelectionState()
     HFE_MENU.ActiveMenus := []
     HFE_MENU.LazyMenuByHandle := Map()
@@ -248,9 +265,12 @@ ShowFolderMenu(folderPath, iconRect := false) {
     HFE_MENU.MenuFolderByHandle := Map()
 
     try {
-        rootMenu := CreateFolderMenu(folderPath, 1, true)
+        rootMenu := CreateFolderMenu(folderPath, depth, true, page)
         MouseGetPos &mouseX, &mouseY
-        if (iconRect) {
+        if origin {
+            mouseX := origin.X
+            mouseY := origin.Y
+        } else if (iconRect) {
             menuPoint := MakeRootMenuPointAwayFromIcon(iconRect, mouseX, mouseY)
             mouseX := menuPoint.X
             mouseY := menuPoint.Y
@@ -263,8 +283,13 @@ ShowFolderMenu(folderPath, iconRect := false) {
         profileTick := 0
         visibleTick := ProfileStart()
         rootMenu.Show(mouseX, mouseY)
-    } catch {
+    } catch as err {
+        ProfileEnd("menu.error", visibleTick ? visibleTick : profileTick, err.Message)
     } finally {
+        HideMenuTip()
+        HFE_MENU.Tips := Map()
+        HFE_MENU.PageOrigins := Map()
+        HFE_MENU.Pages := Map()
         CleanupMenuMouseHook()
         DestroyActiveMenuHandles()
         HFE_MENU.ActiveMenus := []
@@ -280,6 +305,11 @@ ShowFolderMenu(folderPath, iconRect := false) {
             ProfileEnd("menu.create", profileTick, folderPath)
         if (visibleTick)
             ProfileEnd("menu.visible", visibleTick, folderPath)
+    }
+    if HFE_MENU.NextAction {
+        action := HFE_MENU.NextAction
+        HFE_MENU.NextAction := 0
+        SetTimer action, -1
     }
 }
 
@@ -334,26 +364,53 @@ PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
         return ProfileReturn("menu.populate", profileTick, folderMenu, "read_error")
     }
 
-    totalItems := entries.Folders.Length + entries.Files.Length
-    totalPages := Max(1, Ceil(totalItems / HFE_CFG.MAX_ITEMS_PER_MENU))
+    layout := HFE_MENU.Layout ? HFE_MENU.Layout : MenuMetrics()
+    items := OrderedItems(folderPath, entries)
+    totalItems := items.Length
+    cap := PageCapacity(layout)
+    totalPages := Max(1, Ceil(totalItems / cap))
     page := Min(Max(page, 1), totalPages)
-    pageStart := (page - 1) * HFE_CFG.MAX_ITEMS_PER_MENU + 1
-    pageEnd := Min(totalItems, pageStart + HFE_CFG.MAX_ITEMS_PER_MENU - 1)
-
+    pageStart := (page - 1) * cap + 1
+    pageEnd := Min(totalItems, pageStart + cap - 1)
+    width := MenuWidth(items, pageStart, pageEnd, layout)
+    origin := {}
+    HFE_MENU.Pages[folderMenu.Handle] := {Handle:folderMenu.Handle, Path:folderPath, Depth:depth,
+        Number:page, Total:totalPages, Origin:origin}
     if (totalPages > 1) {
+        HFE_MENU.PageOrigins[folderMenu.Handle] := origin
         AddDisabledItem(folderMenu, MenuText("page", page, totalPages))
+        if (page > 1)
+            folderMenu.Add(T("上一页(&P)", "&Previous page"), SwitchPage.Bind(origin, folderPath, depth, page - 1))
         if (page < totalPages)
-            AddPageNavigationItem(folderMenu, MenuText("nextPage"), folderPath, depth, page + 1)
+            folderMenu.Add(MenuText("nextPage"), SwitchPage.Bind(origin, folderPath, depth, page + 1))
         folderMenu.Add()
     }
 
+    used := Map()
+    used.CaseSense := "Off"
+    for reserved in [openLabel, MenuText("nextPage"), T("上一页(&P)", "&Previous page"), MenuText("page", page, totalPages)]
+        used[reserved] := true
+    labels := []
+    counts := Map()
+    counts.CaseSense := "Off"
+    Loop pageEnd - pageStart + 1 {
+        n := pageStart + A_Index - 1
+        item := items[n]
+        base := MakeMenuLabel(item.Name, width)
+        labels.Push(base)
+        counts[base] := counts.Get(base, 0) + 1
+    }
     added := false
     Loop pageEnd - pageStart + 1 {
         itemNumber := pageStart + A_Index - 1
-        folderCount := entries.Folders.Length
-        isFolder := itemNumber <= folderCount
-        entry := isFolder ? entries.Folders[itemNumber] : entries.Files[itemNumber - folderCount]
-        label := MakeMenuLabel(entry.Name)
+        entry := items[itemNumber]
+        isFolder := entry.Folder
+        base := labels[A_Index]
+        label := UniqueMenuLabel(entry.Name, base, counts[base], used)
+        if ((HFE_CFG.INFO && !isFolder) || MenuLabelDisplayWidth(StripMenuLabelHiddenExt(entry.Name)) > width) {
+            pos := DllCall("GetMenuItemCount", "Ptr", folderMenu.Handle, "Int")
+            HFE_MENU.Tips[MenuPreviewKey("pos", folderMenu.Handle, pos)] := entry
+        }
 
         if (isFolder) {
             if (depth < HFE_CFG.MAX_DEPTH) {
@@ -376,16 +433,62 @@ PopulateFolderMenu(folderMenu, folderPath, depth, page := 1) {
     return
 }
 
-AddPageNavigationItem(folderMenu, label, folderPath, depth, page) {
-    submenu := CreateFolderMenu(folderPath, depth, false, page)
-    folderMenu.Add(label, submenu)
+UniqueMenuLabel(name, base, count, used) {
+    if (count > 1 && StripMenuLabelHiddenExt(name) != name)
+        base .= GetFileExtensionWithDot(name)
+    label := base
+    index := 1
+    while (used.Has(label) || RegExMatch(label, "^\d+&$")) {
+        index += 1
+        label := base " (" index ")"
+    }
+    used[label] := true
+    return label
+}
+
+SwitchPage(origin, path, depth, page, *) {
+    SetTimer ShowFolderMenu.Bind(path, false, page, depth, origin.HasOwnProp("X") ? origin : false), -1
+}
+
+RememberPageOrigin(hMenu) {
+    if !HFE_MENU.PageOrigins.Has(hMenu)
+        return
+    origin := HFE_MENU.PageOrigins[hMenu]
+    if origin.HasOwnProp("X")
+        return
+    rect := Buffer(16)
+    if DllCall("User32\GetMenuItemRect", "Ptr", 0, "Ptr", hMenu, "UInt", 0, "Ptr", rect, "Int") {
+        origin.X := NumGet(rect, 0, "Int")
+        origin.Y := NumGet(rect, 4, "Int")
+    }
+}
+
+HideMenuTip() {
+    if HFE_MENU.TipVisible {
+        ToolTip()
+        HFE_MENU.TipVisible := false
+    }
+}
+
+ShowMenuTip(hMenu, position) {
+    HideMenuTip()
+    key := MenuPreviewKey("pos", hMenu, position)
+    if !HFE_MENU.Tips.Has(key)
+        return
+    rect := Buffer(16)
+    if DllCall("User32\GetMenuItemRect", "Ptr", 0, "Ptr", hMenu, "UInt", position, "Ptr", rect, "Int") {
+        entry := HFE_MENU.Tips[key]
+        ToolTip ItemDetails(entry.Path, entry.Name), NumGet(rect, 8, "Int") + 6, NumGet(rect, 4, "Int")
+        HFE_MENU.TipVisible := true
+    }
 }
 
 AddPathMenuItem(folderMenu, label, action, itemPath, isFolder, openOnClick := false) {
     position := DllCall("GetMenuItemCount", "Ptr", folderMenu.Handle, "Int")
     folderMenu.Add(label, action)
     RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick)
-    SetMenuItemShellIcon(folderMenu, label, itemPath, isFolder)
+    if HFE_CFG.SHOW_ICONS
+        SetMenuItemShellIcon(folderMenu, label, itemPath, isFolder)
 }
 
 RegisterMenuPreviewPath(folderMenu, position, itemPath, openOnClick := false) {
@@ -435,6 +538,8 @@ HandleMenuSelect(wParam, lParam, msg, hwnd) {
     keyKind := (flags & MF_POPUP) ? "pos" : "id"
     HFE_MENU.CurrentMenuHandle := lParam
     HFE_MENU.CurrentMenuPosition := (flags & MF_POPUP) ? itemValue : GetMenuPositionByItemId(lParam, itemValue)
+    RememberPageOrigin(lParam)
+    ShowMenuTip(lParam, HFE_MENU.CurrentMenuPosition)
     key := MenuPreviewKey(keyKind, lParam, itemValue)
     if (HFE_MENU.MenuPreviewByKey.Has(key)) {
         HFE_MENU.CurrentPreviewPath := HFE_MENU.MenuPreviewByKey[key]
@@ -517,9 +622,9 @@ GetMenuPositionByItemId(hMenu, itemId) {
     return -1
 }
 
-MakeMenuLabel(name) {
-
-    limit := HFE_CFG.MENU_LABEL_MAX_WIDTH
+MakeMenuLabel(name, limit := 0) {
+    if !limit
+        limit := HFE_CFG.MENU_LABEL_MAX_WIDTH
     name := StripMenuLabelHiddenExt(name)
     length := StrLen(name)
     if (limit <= 3 || MenuLabelDisplayWidth(name) <= limit)
@@ -538,6 +643,8 @@ MakeMenuLabel(name) {
         used += w
         i += 1
     }
+    if (i > 1 && (NumGet(StrPtr(name), (i - 2) * 2, "UShort") >> 10) = 0x36)
+        i -= 1
     head := SubStr(name, 1, i - 1)
 
     used := 0
@@ -549,12 +656,16 @@ MakeMenuLabel(name) {
         used += w
         j -= 1
     }
+    if (j < length && (NumGet(StrPtr(name), j * 2, "UShort") >> 10) = 0x37)
+        j += 1
     tail := SubStr(name, j + 1)
 
     return EscapeMenuText(head "…" tail)
 }
 
 StripMenuLabelHiddenExt(name) {
+    if HFE_CFG.SHOW_EXT
+        return name
 
     ext := GetFileExtensionWithDot(name)
     if (!ext || !HFE_CFG.MENU_LABEL_HIDDEN_EXTS.Has(StrLower(ext)))
