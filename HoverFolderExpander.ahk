@@ -11,10 +11,9 @@ SetWorkingDir A_ScriptDir
 global HFE_CFG := {
     IPC_BYTES: 65568,
     WATCH_LIMIT: 12,
-    RECENT_LIMIT: 8,
     AIM_MS: 240,
     AUTO_HEIGHT: 1, AUTO_WIDTH: 1, SHOW_EXT: 0, SHOW_ICONS: 1, INFO: 1,
-    SMART: 1, SHIFT_PAUSE: 1, FULLSCREEN: 1, HISTORY: 1, SORT: 1,
+    SMART: 1, SHIFT_PAUSE: 1, FULLSCREEN: 1, SORT: 1,
     POLL_MS: 100,
     IDLE_MS: 320,
     TRACK_MS: 40,
@@ -107,7 +106,7 @@ global HFE_WIN := {
 }
 
 global HFE_STATE := {
-    Rules: Map(), Recent: [], RecentMenu: 0,
+    Rules: Map(),
     Enabled: true,
     Paused: false,
     Excluded: Map(),

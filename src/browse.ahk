@@ -90,50 +90,6 @@ ItemDetails(path, name) {
     return tip
 }
 
-RememberRecent(path) {
-    for i, old in HFE_STATE.Recent {
-        if (old = path) {
-            HFE_STATE.Recent.RemoveAt(i)
-            break
-        }
-    }
-    HFE_STATE.Recent.InsertAt(1, path)
-    if (HFE_STATE.Recent.Length > HFE_CFG.RECENT_LIMIT)
-        HFE_STATE.Recent.Pop()
-    SaveLists()
-    RefreshRecent()
-}
-
-ClearRecent(*) {
-    HFE_STATE.Recent := []
-    RefreshRecent()
-    SaveLists()
-}
-
-RefreshRecent() {
-    m := HFE_STATE.RecentMenu
-    if !m
-        return
-    m.Delete()
-    if HFE_CFG.HISTORY {
-        for i, path in HFE_STATE.Recent
-            m.Add(i "   " EscapeMenuText(path), OpenRecent.Bind(path))
-    }
-    if !HFE_STATE.Recent.Length || !HFE_CFG.HISTORY
-        AddDisabledItem(m, T("暂无记录", "No entries"))
-    else {
-        m.Add()
-        m.Add(T("清空记录", "Clear history"), ClearRecent)
-    }
-}
-
-OpenRecent(path, *) {
-    if DirExist(path)
-        OpenPath(path)
-    else
-        TrayTip T("目录已不存在", "Folder unavailable"), path
-}
-
 MenuPointTarget(msg, data) {
     pt := Buffer(8)
     if (msg = 0x20A) {

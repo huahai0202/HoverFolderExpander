@@ -17,7 +17,6 @@ PreferenceFlags() {
         ["SMART", T("鼠标停稳后展开，斜向移动时保持子菜单打开", "Wait for a steady pointer and protect diagonal moves"), 1],
         ["SHIFT_PAUSE", T("按住 Shift 暂停展开", "Hold Shift to suspend hover"), 1],
         ["FULLSCREEN", T("全屏游戏或演示时暂停", "Suspend in full-screen apps"), 1],
-        ["HISTORY", T("记录最近访问的 8 个文件夹", "Remember the last 8 folders"), 1],
         ["AUTO_HEIGHT", T("根据屏幕高度分页", "Fit pages to display"), 1],
         ["AUTO_WIDTH", T("自动调整菜单宽度", "Fit label width"), 1],
         ["SHOW_EXT", T("显示全部扩展名", "Show all extensions"), 0],
@@ -49,9 +48,6 @@ LoadPreferences() {
     HFE_STATE.Excluded := Map()
     for path in ReadList("Excluded")
         HFE_STATE.Excluded[NormalizePathForCompare(path)] := path
-    HFE_STATE.Recent := HFE_CFG.HISTORY ? ReadList("Recent") : []
-    while (HFE_STATE.Recent.Length > HFE_CFG.RECENT_LIMIT)
-        HFE_STATE.Recent.Pop()
     HFE_STATE.Rules := Map()
     for line in ReadList("Rules") {
         parts := StrSplit(line,"|")
@@ -62,10 +58,6 @@ LoadPreferences() {
 }
 
 SaveTrayPreferences() {
-    SaveLists()
-}
-
-SaveLists() {
     try WritePreferences(HFE_CFG,HFE_STATE.Excluded,HFE_STATE.Rules)
     catch as err
         TrayTip err.Message, "Hover Folder Expander"
@@ -83,7 +75,7 @@ WritePreferences(values, paths, rules) {
         for fields in [PreferenceFields(), PreferenceFlags(), [["SORT"]]]
             for field in fields
                 content .= field[1] "=" Integer(values.%field[1]%) "`r`n"
-        for group in [["Excluded",paths],["Rules",rules],["Recent",values.HISTORY ? HFE_STATE.Recent : []]] {
+        for group in [["Excluded",paths],["Rules",rules]] {
             content .= "[" group[1] "]`r`n"
             for key, item in group[2] {
                 value := IsObject(item) ? item.Delay "|" item.Sort "|" item.Path : item
@@ -130,13 +122,12 @@ OpenPreferences(hidden := false) {
     AddSetting(g,1,fields[1],142)
     g.Groups[1].Push(g.AddText("x26 y197 w180 h28 +0x200",T("默认排序","Sort by")))
     g.Groups[1].Push(g.AddDropDownList("x223 y197 w313 vSORT Choose" HFE_CFG.SORT,SortLabels()))
-    Loop 4
+    Loop 3
         AddOption(g,1,flags[A_Index],26,249+(A_Index-1)*37,510)
-    g.Groups[1].Push(g.AddText("x26 y414 w514 h48 c" g.Sub,T("关闭记录并保存后，最近访问列表会清空。","Saving with history disabled clears recent folders.")))
     AddSetting(g,2,fields[2],137)
     AddSetting(g,2,fields[3],185)
     Loop 5
-        AddOption(g,2,flags[A_Index+4],26+Mod(A_Index-1,2)*260,240+Floor((A_Index-1)/2)*34,258)
+        AddOption(g,2,flags[A_Index+3],26+Mod(A_Index-1,2)*260,240+Floor((A_Index-1)/2)*34,258)
     g.Groups[2].Push(g.AddText("x26 y350 w510 h25 c" g.Accent,T("名称预览","Label preview")))
     g.Groups[2].Push(g.AddText("x26 y378 w510 h64 vPreview", ""))
     page := g.Groups[3]
@@ -348,7 +339,6 @@ SavePreferences(g, *) {
         TrimMenuEntryCache()
         TrimPathIconCache()
         RefreshStatus()
-        RefreshRecent()
         ClosePreferences(g)
     } catch as err {
         MsgBox err.Message, "Hover Folder Expander"

@@ -396,8 +396,6 @@ OpenPath(path) {
         openResult := ShellExecuteOpen(path)
         if (openResult.Opened) {
             BringOpenedFileToFront(path, foregroundExeName, foregroundInitialPidSet, openResult.ProcessId)
-            if (HFE_CFG.HISTORY && DirExist(path))
-                RememberRecent(path)
         }
     }
 }

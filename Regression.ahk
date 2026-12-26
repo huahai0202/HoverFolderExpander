@@ -85,13 +85,6 @@ try {
     items := OrderedItems(A_ScriptDir, entries)
     Check(items.Length = names.Length && items[1].Path = entries.Files[1].Path, "all entries in original order")
     Check(!HandleBrowseInput(0x100, 0), "keyboard input passes through")
-    RememberRecent("C:\A")
-    RememberRecent("C:\B")
-    RememberRecent("C:\A")
-    LoadPreferences()
-    Check(HFE_STATE.Recent.Length = 2 && HFE_STATE.Recent[1] = "C:\A", "recent deduplication")
-    ClearRecent()
-    Check(!HFE_STATE.Recent.Length, "clear history")
     HFE_CFG.INFO := 0
     HFE_CFG.MAX_ITEMS_PER_MENU := 5
     Loop 3 {

@@ -54,7 +54,7 @@ AHK v2 does **not** destroy the underlying `HMENU` when a `Menu` object is relea
 - `src\menu.ahk`: menu construction/lifecycle, lazy submenus, menu hooks.
 - `src\cache.ahk`: menu-entry and shortcut-icon path disk caches.
 - `src\shell.ahk`: QuickLook detection/preview, ShellExecute/opening, foreground activation, shell icon helpers, path utilities.
-- `src\browse.ahk`: ordering, recent folders and mouse input.
+- `src\browse.ahk`: ordering and mouse input.
 - `src\runtime.ahk`: shared memory, event waits, directory notifications, monitor metrics and full-screen detection.
 - `src\tray.ahk`: tray menu setup, toggles (Enabled, Start with Windows, Explorer InfoTips), cache-file openers, diagnostics, QuickLook status item.
 - `src\preferences.ahk`: settings panel and INI persistence. Tray icons live in `assets`.
